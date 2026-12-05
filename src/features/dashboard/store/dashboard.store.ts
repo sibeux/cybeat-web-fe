@@ -31,6 +31,10 @@ export const useDashboardStore = defineStore('dashboard', () => {
   // In-memory cache for explore categories (e.g. 10 albums per category carousel on Dashboard)
   const exploreCategories = ref<Record<number, Album[]>>({})
 
+  // In-memory cache for recently played albums (last 30 on Dashboard)
+  const recentPlayedAlbums = ref<Album[]>([])
+  const isRecentPlayedAlbumsLoaded = ref(false)
+
   // In-memory cache for explore category dedicated pages (/explore/:id)
   const explorePageCache = ref<Record<string, ExplorePageCacheItem>>({})
 
@@ -57,11 +61,18 @@ export const useDashboardStore = defineStore('dashboard', () => {
     categories.value = []
     playlists.value = []
     exploreCategories.value = {}
+    recentPlayedAlbums.value = []
+    isRecentPlayedAlbumsLoaded.value = false
     explorePageCache.value = {}
   }, { flush: 'sync' })
 
   const setExploreCategoryAlbums = (categoryId: number, items: Album[]) => {
     exploreCategories.value[categoryId] = items
+  }
+
+  const setRecentPlayedAlbums = (items: Album[]) => {
+    recentPlayedAlbums.value = items
+    isRecentPlayedAlbumsLoaded.value = true
   }
 
   const exploreCacheKey = (categoryId: number, search = '', sort = '') =>
@@ -182,8 +193,11 @@ export const useDashboardStore = defineStore('dashboard', () => {
     error,
     searchQuery,
     exploreCategories,
+    recentPlayedAlbums,
+    isRecentPlayedAlbumsLoaded,
     explorePageCache,
     setExploreCategoryAlbums,
+    setRecentPlayedAlbums,
     setExplorePageCache,
     getExplorePageCache,
     clearExplorePageCache,

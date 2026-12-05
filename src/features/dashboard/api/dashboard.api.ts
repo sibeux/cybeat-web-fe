@@ -1,6 +1,6 @@
 import apiClient from '@/core/infrastructure/http/axios'
 import type { ApiSuccessResponse } from '@/core/shared/types/api.types'
-import type { MusicDashboardData, ExploreCategoryData } from '../types/album.types'
+import type { MusicDashboardData, ExploreCategoryData, RecentAlbumsData } from '../types/album.types'
 
 export const dashboardApi = {
   getSidebar(signal?: AbortSignal) {
@@ -23,6 +23,13 @@ export const dashboardApi = {
         limit,
         cursor: cursor ?? undefined,
       },
+      signal,
+    })
+  },
+
+  getRecentAlbums(limit = 30, signal?: AbortSignal) {
+    return apiClient.get<ApiSuccessResponse<RecentAlbumsData>>('/music/album/recent', {
+      params: { limit },
       signal,
     })
   },

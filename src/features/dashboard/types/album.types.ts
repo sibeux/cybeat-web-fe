@@ -63,3 +63,7 @@ export interface ExploreCategoryData {
   next_cursor: number | null
   has_more: boolean
 }
+
+export interface RecentAlbumsData {
+  albums: Album[]
+}

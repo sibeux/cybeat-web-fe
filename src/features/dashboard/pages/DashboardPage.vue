@@ -13,6 +13,7 @@
   import type { RecentMusicItem } from '@/features/history/types/history.types'
   import { useTitle } from '@/core/shared/composables/useTitle'
   import ExploreCategorySection from '../components/ExploreCategorySection.vue'
+  import RecentAlbumsSection from '../components/RecentAlbumsSection.vue'
   import ExploreCategoryPage from './ExploreCategoryPage.vue'
   import AllAlbumsPage from './AllAlbumsPage.vue'
   import { vSidebarFade } from '../components/sidebarFade'
@@ -607,8 +608,15 @@
         </div>
       </div>
 
-        <!-- 5 Explore Category Sections (Lazy Load + Keyset Pagination) -->
+        <!-- Recently Played Albums + 5 Explore Category Sections -->
         <div class="dashboard__explore-sections">
+          <RecentAlbumsSection
+            v-if="authStore.isAuthenticated"
+            :key="`recent-albums:${authStore.user?.id ?? 'auth'}`"
+            :is-playing-album="isPlayingAlbum"
+            @album-click="goToAlbum"
+            @album-context-menu="openAlbumMenu($event.event, $event.item)"
+          />
           <ExploreCategorySection
             v-for="cat in EXPLORE_CATEGORIES"
             :key="`${cat.id}:${authStore.isAuthenticated}`"
