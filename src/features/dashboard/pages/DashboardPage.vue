@@ -12,6 +12,7 @@
   import { useHistoryStore } from '@/features/history/store/history.store'
   import type { RecentMusicItem } from '@/features/history/types/history.types'
   import { useTitle } from '@/core/shared/composables/useTitle'
+  import { useSnackbarStore } from '@/core/shared/stores/snackbar.store'
   import ExploreCategorySection from '../components/ExploreCategorySection.vue'
   import RecentAlbumsSection from '../components/RecentAlbumsSection.vue'
   import ExploreCategoryPage from './ExploreCategoryPage.vue'
@@ -39,6 +40,7 @@
   const playerStore = usePlayerStore()
   const dashboardStore = useDashboardStore()
   const libraryStore = dashboardStore
+  const snackbar = useSnackbarStore()
   watch(selectedExploreCategory, (categoryId, previousCategoryId) => {
     if (route.path === '/' && categoryId === null && previousCategoryId !== null) {
       dashboardStore.clearExplorePageCache(previousCategoryId)
@@ -262,6 +264,7 @@
       playlistError.value = 'Playlist name is required.'
       return
     }
+    const isEditing = Boolean(editingPlaylistId.value)
     playlistSaving.value = true
     playlistError.value = ''
     try {
@@ -272,6 +275,7 @@
       }
       await dashboardStore.fetchSidebarData()
       playlistDialogOpen.value = false
+      snackbar.show(isEditing ? 'Playlist updated.' : 'Playlist created.')
     } catch (error: any) {
       playlistError.value = error?.response?.data?.message || 'Could not save playlist. Please try again.'
     } finally {
@@ -301,6 +305,7 @@
       await playlistApi.delete(deletePlaylistTarget.value.id)
       playlists.value = playlists.value.filter((playlist) => playlist.id !== deletePlaylistTarget.value?.id)
       deletePlaylistTarget.value = null
+      snackbar.show('Playlist deleted.')
     } catch (error: any) {
       deletePlaylistError.value = error?.response?.data?.message || 'Could not delete playlist. Please try again.'
     } finally {
