@@ -14,7 +14,8 @@
   import { useAuthStore } from '@/features/auth/index'
   import { playlistApi, type PlaylistOption } from '@/features/dashboard/api/playlist.api'
   import { catalogApi } from '@/features/catalog/api/catalog.api'
-  import type { AdminAlbum, UpdateCatalogCommand } from '@/features/catalog/types/catalog.types'
+  import type { AdminAlbum, AdminCategory, UpdateCatalogCommand } from '@/features/catalog/types/catalog.types'
+  import { useDashboardStore } from '@/features/dashboard/store/dashboard.store'
   import { artistApi } from '@/features/artist/api/artist.api'
   import type { ArtistCatalogItem } from '@/features/artist/types'
   import { parseArtistCredits } from '@/features/artist/utils/parseArtistCredits'
@@ -23,6 +24,7 @@
   const router = useRouter()
   const playerStore = usePlayerStore()
   const authStore = useAuthStore()
+  const dashboardStore = useDashboardStore()
   const { currentSong, isPlaying } = storeToRefs(playerStore)
   const isAdmin = computed(() => authStore.user?.role === 'admin')
   const albumMenuRef = ref<HTMLElement | null>(null)
@@ -71,6 +73,7 @@
   const albumEditMessage = ref('')
   const artistSelectionWarning = ref('')
   const editableAlbum = ref<AdminAlbum | null>(null)
+  const availableCategories = ref<AdminCategory[]>([])
   const artistOptions = ref<ArtistCatalogItem[]>([])
   const selectedArtists = ref<ArtistCatalogItem[]>([])
   const artistSearch = ref('')
@@ -81,7 +84,7 @@
   let previousBodyPaddingRight: string | null = null
   const editedAlbumName = ref<string | null>(null)
   const editedAlbumCover = ref<string | null>(null)
-  const albumForm = ref({ name: '', cover: '', have_disc: false, is_private: false })
+  const albumForm = ref({ name: '', cover: '', have_disc: false, is_private: false, category_ids: [] as number[] })
   const visibleArtistOptions = computed(() => [
     ...new Map([...selectedArtists.value, ...artistOptions.value].map((artist) => [artist.id_artist, artist])).values(),
   ])
@@ -153,13 +156,17 @@
     let stale = false
     onCleanup(() => { stale = true })
     editableAlbum.value = null
+    availableCategories.value = []
     albumEditError.value = ''
     isPreparingAlbumEdit.value = false
     if (!admin || pageType !== 'album' || !albumId) return
     isPreparingAlbumEdit.value = true
     try {
       const response = await catalogApi.getAlbum(albumId)
-      if (!stale) editableAlbum.value = response.data.data.album
+      if (!stale) {
+        editableAlbum.value = response.data.data.album
+        availableCategories.value = response.data.data.categories || []
+      }
     } catch (requestError: any) {
       if (!stale) albumEditError.value = requestError.response?.data?.message || 'Could not load album details. Reload the page to retry.'
     } finally {
@@ -850,6 +857,7 @@
       cover: album.cover || '',
       have_disc: Boolean(album.have_disc),
       is_private: Boolean(album.is_private),
+      category_ids: [...(album.category_ids || [])],
     }
     const creditText = album.author || stateArtistName.value || ''
     const songArtists = [...new Map(
@@ -933,6 +941,7 @@
       return
     }
     const selectedArtistNames = selectedArtists.value.map((artist) => artist.name)
+    const previousCategoryIds = editableAlbum.value.category_ids || []
     isSavingAlbum.value = true
     albumEditError.value = ''
     const command: UpdateCatalogCommand = {
@@ -943,6 +952,7 @@
       cover: albumForm.value.cover.trim(),
       have_disc: albumForm.value.have_disc,
       is_private: albumForm.value.is_private,
+      category_ids: [...albumForm.value.category_ids],
     }
     let saved = false
     try {
@@ -959,7 +969,13 @@
           cover: command.cover,
           have_disc: Number(command.have_disc),
           is_private: Number(command.is_private),
+          category_ids: [...albumForm.value.category_ids],
         }
+      }
+      const affectedCategoryIds = new Set([...previousCategoryIds, ...albumForm.value.category_ids])
+      for (const categoryId of affectedCategoryIds) {
+        delete dashboardStore.exploreCategories[categoryId]
+        dashboardStore.clearExplorePageCache(categoryId)
       }
       stateArtistName.value = command.author || undefined
       saved = true
@@ -967,7 +983,10 @@
       albumEditError.value = requestError.response?.data?.message || 'Could not save album changes.'
     } finally {
       isSavingAlbum.value = false
-      if (saved) closeAlbumEditor()
+      if (saved) {
+        closeAlbumEditor()
+        showPlaylistNotice('Album updated.')
+      }
     }
   }
 
@@ -983,6 +1002,13 @@
       : [...selectedArtists.value, artist]
     artistSelectionWarning.value = ''
     albumEditError.value = ''
+  }
+
+  const toggleAlbumCategory = (categoryId: number) => {
+    const isSelected = albumForm.value.category_ids.includes(categoryId)
+    albumForm.value.category_ids = isSelected
+      ? albumForm.value.category_ids.filter((id) => id !== categoryId)
+      : [...albumForm.value.category_ids, categoryId]
   }
 
   const displayArtistName = computed(() => {
@@ -1885,6 +1911,19 @@
             <small>Select one or more artists from the catalog. Search results are limited to 50.</small>
           </section>
           <label><span>Cover image</span><input v-model="albumForm.cover" type="text" maxlength="2048" placeholder="Image URL or path"></label>
+          <section v-if="availableCategories.length" class="album-edit-modal__category-picker" aria-label="Select album categories">
+            <div class="album-edit-modal__artist-heading">
+              <span>Categories</span>
+              <small>{{ albumForm.category_ids.length }} selected</small>
+            </div>
+            <div class="album-edit-modal__category-list">
+              <label v-for="category in availableCategories" :key="category.id" class="album-edit-modal__artist-option">
+                <input type="checkbox" :checked="albumForm.category_ids.includes(category.id)" @change="toggleAlbumCategory(category.id)">
+                <span>{{ category.name }}</span>
+              </label>
+            </div>
+            <small>Assign this album to one or more catalog categories.</small>
+          </section>
           <div class="album-edit-modal__options">
             <label><input v-model="albumForm.is_private" type="checkbox"><span><strong>Premium album</strong><small>Only premium members and admins can access it.</small></span></label>
             <label><input v-model="albumForm.have_disc" type="checkbox"><span><strong>Has multiple discs</strong><small>Show disc grouping on the album page.</small></span></label>
