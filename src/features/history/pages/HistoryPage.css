@@ -111,13 +111,23 @@
 }
 
 .history-page__refresh:disabled {
-  opacity: 0.6;
-  cursor: wait;
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.history-page__refresh--loading {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .history-page__refresh svg {
   width: 1rem;
   height: 1rem;
+  flex-shrink: 0;
+}
+
+.history-page__refresh-icon--spinning {
+  animation: history-spin 0.8s linear infinite;
 }
 
 /* ── Admin User Selector Bar ─────────────────────────── */
@@ -171,13 +181,25 @@
 }
 
 .history-page__admin-select:disabled {
-  opacity: 0.6;
-  cursor: wait;
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .history-page__admin-loading {
   font-size: 0.75rem;
   color: var(--color-text-muted);
+}
+
+@keyframes history-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history-page__refresh-icon--spinning {
+    animation: none;
+  }
 }
 
 /* ── Toolbar (Sort by Date only, no search) ──────────── */
@@ -255,6 +277,31 @@
 .song-list__td--date {
   color: var(--color-text-muted);
   font-size: 0.8125rem;
+}
+
+.history-page__load-more {
+  display: flex;
+  justify-content: center;
+  padding: 1.25rem 0 0.5rem;
+}
+
+.history-page__load-more-btn {
+  padding: 0.5rem 1.15rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.history-page__load-more-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-surface-raised);
 }
 
 @media (max-width: 640px) {

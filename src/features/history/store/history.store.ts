@@ -1,16 +1,17 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, shallowRef, computed } from 'vue'
 import { historyApi } from '../api/history.api'
 import type { RecentMusicItem, GroupedHistoryGroup } from '../types/history.types'
 import type { Song } from '@/features/album/types/song.types'
 import { logger } from '@/core/infrastructure/logger'
 
 export const useHistoryStore = defineStore('history', () => {
-  const tracks = ref<RecentMusicItem[]>([])
+  const tracks = shallowRef<RecentMusicItem[]>([])
   const isLoading = ref(false)
   const error = ref<string | null>(null)
   const searchQuery = ref('')
   let lastFetchedUserId: number | null = null
+  let activeRequestId = 0
 
   const filteredTracks = computed<RecentMusicItem[]>(() => {
     const q = searchQuery.value.trim().toLowerCase()
@@ -85,11 +86,20 @@ export const useHistoryStore = defineStore('history', () => {
   async function fetchRecentMusic(userId: number, force = false, signal?: AbortSignal): Promise<void> {
     if (!userId || userId <= 0) {
       tracks.value = []
+      lastFetchedUserId = null
+      isLoading.value = false
       return
     }
 
     if (isLoading.value && !force) return
     if (!force && lastFetchedUserId === userId && tracks.value.length > 0) return
+
+    const requestId = ++activeRequestId
+    const isSwitchingUser = lastFetchedUserId !== null && lastFetchedUserId !== userId
+
+    if (isSwitchingUser) {
+      tracks.value = []
+    }
 
     isLoading.value = true
     error.value = null
@@ -97,9 +107,11 @@ export const useHistoryStore = defineStore('history', () => {
     try {
       logger.info('HistoryStore', `Fetching recent music for user ${userId}`)
       const data = await historyApi.getRecentMusic(userId, signal)
+      if (requestId !== activeRequestId) return
       tracks.value = data
       lastFetchedUserId = userId
     } catch (err: unknown) {
+      if (requestId !== activeRequestId) return
       const errorObj = err as {
         name?: string
         code?: string
@@ -113,12 +125,16 @@ export const useHistoryStore = defineStore('history', () => {
       error.value =
         errorObj?.response?.data?.message || errorObj?.message || 'Failed to load listening history'
     } finally {
-      isLoading.value = false
+      if (requestId === activeRequestId) {
+        isLoading.value = false
+      }
     }
   }
 
   function clearState(): void {
+    activeRequestId++
     tracks.value = []
+    isLoading.value = false
     error.value = null
     searchQuery.value = ''
     lastFetchedUserId = null

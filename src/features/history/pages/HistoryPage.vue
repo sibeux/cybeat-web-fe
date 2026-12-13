@@ -7,8 +7,36 @@
   import ArtistLinks from '@/features/artist/components/ArtistLinks.vue'
   import { useAuthStore } from '@/features/auth/index'
   import { useHistoryStore } from '../store/history.store'
+  import type { RecentMusicItem } from '../types/history.types'
   import { useUsersStore } from '@/features/users/store/users.store'
   import { useTitle } from '@/core/shared/composables/useTitle'
+
+  interface HistoryRowItem {
+    song: RecentMusicItem
+    key: string
+    playedAtTime: number
+    formattedPlayedAt: string
+    coverUrl: string
+    qualityBadge: string | undefined
+  }
+
+  const BATCH_SIZE = 60
+  const DEFAULT_COVER = '/assets/images/placeholder_cover_music.png'
+
+  const timeFormatter = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+
+  const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 
   const router = useRouter()
   const authStore = useAuthStore()
@@ -19,7 +47,11 @@
   const { users, isLoading: isUsersLoading } = storeToRefs(usersStore)
 
   const isScrollTopVisible = ref(false)
+  const visibleCount = ref(BATCH_SIZE)
+  const loadMoreSentinel = ref<HTMLElement | null>(null)
+  let isInitialized = false
   let scrollHandler: (() => void) | null = null
+  let loadMoreObserver: IntersectionObserver | null = null
   let historyAbortController: AbortController | null = null
 
   // Admin user selection
@@ -62,25 +94,11 @@
     await historyStore.fetchRecentMusic(targetId, force, historyAbortController.signal)
   }
 
-  watch(selectedUserId, (newId) => {
-    if (newId > 0) {
-      loadHistory(true)
-    }
+  watch(selectedUserId, (newId, oldId) => {
+    if (!isInitialized || newId === oldId || newId <= 0) return
+    visibleCount.value = BATCH_SIZE
+    void loadHistory(true)
   })
-
-  const sortedSongs = computed<Song[]>(() => {
-    const list = [...tracks.value]
-    list.sort((a, b) => {
-      const timeA = a.played_at ? new Date(a.played_at.replace(/-/g, '/')).getTime() : 0
-      const timeB = b.played_at ? new Date(b.played_at.replace(/-/g, '/')).getTime() : 0
-      return dateSortOrder.value === 'desc' ? timeB - timeA : timeA - timeB
-    })
-    return list
-  })
-
-  const toggleDateSort = () => {
-    dateSortOrder.value = dateSortOrder.value === 'desc' ? 'asc' : 'desc'
-  }
 
   const resolveCoverUrl = (cover: string | null) => {
     if (!cover) return ''
@@ -94,8 +112,6 @@
     return `https://${cover}`
   }
 
-  const DEFAULT_COVER = '/assets/images/placeholder_cover_music.png'
-
   const resolveQualityBadge = (song: Song) => {
     if (song.codec_name?.toLowerCase() === 'alac') return '/assets/images/badge-alac.png'
     const sampleRate = Number.parseFloat(song.sample_rate)
@@ -103,6 +119,84 @@
     if (sampleRate > 0 && song.music_quality?.toLowerCase() === 'lossless')
       return '/assets/images/badge-en-lossless.png'
     return undefined
+  }
+
+  function formatPlayedAt(playedAt: string | undefined, nowMs: number, nowDate: number): { time: number; label: string } {
+    if (!playedAt) return { time: 0, label: '-' }
+    try {
+      const date = new Date(playedAt.replace(/-/g, '/'))
+      const time = date.getTime()
+      if (Number.isNaN(time)) return { time: 0, label: playedAt }
+
+      const diffMs = nowMs - time
+      const diffSec = Math.floor(diffMs / 1000)
+      const diffMin = Math.floor(diffSec / 60)
+      const diffHours = Math.floor(diffMin / 60)
+      const diffDays = Math.floor(diffHours / 24)
+
+      if (diffSec < 60) return { time, label: 'Just now' }
+      if (diffMin < 60) return { time, label: `${diffMin}m ago` }
+      if (diffHours < 24 && nowDate === date.getDate()) {
+        return { time, label: `Today ${timeFormatter.format(date)}` }
+      }
+      if (diffDays === 1) {
+        return { time, label: `Yesterday ${timeFormatter.format(date)}` }
+      }
+      return { time, label: dateTimeFormatter.format(date) }
+    } catch {
+      return { time: 0, label: playedAt }
+    }
+  }
+
+  const preparedRows = computed<HistoryRowItem[]>(() => {
+    const now = new Date()
+    const nowMs = now.getTime()
+    const nowDate = now.getDate()
+
+    return tracks.value.map((song, index) => {
+      const { time, label } = formatPlayedAt(song.played_at, nowMs, nowDate)
+      return {
+        song,
+        key: `${song.id_music}-${song.played_at || index}`,
+        playedAtTime: time,
+        formattedPlayedAt: label,
+        coverUrl: resolveCoverUrl(song.cover),
+        qualityBadge: resolveQualityBadge(song),
+      }
+    })
+  })
+
+  const sortedRows = computed<HistoryRowItem[]>(() => {
+    const list = [...preparedRows.value]
+    const isDesc = dateSortOrder.value === 'desc'
+    list.sort((a, b) => (isDesc ? b.playedAtTime - a.playedAtTime : a.playedAtTime - b.playedAtTime))
+    return list
+  })
+
+  const visibleRows = computed<HistoryRowItem[]>(() =>
+    sortedRows.value.slice(0, visibleCount.value),
+  )
+
+  const hasMoreRows = computed(() => visibleCount.value < sortedRows.value.length)
+
+  const loadMoreRows = () => {
+    if (!hasMoreRows.value) return
+    visibleCount.value = Math.min(visibleCount.value + BATCH_SIZE, sortedRows.value.length)
+  }
+
+  watch(tracks, () => {
+    visibleCount.value = BATCH_SIZE
+  })
+
+  watch(loadMoreSentinel, (el, prevEl) => {
+    if (!loadMoreObserver) return
+    if (prevEl) loadMoreObserver.unobserve(prevEl)
+    if (el) loadMoreObserver.observe(el)
+  })
+
+  const toggleDateSort = () => {
+    dateSortOrder.value = dateSortOrder.value === 'desc' ? 'asc' : 'desc'
+    visibleCount.value = BATCH_SIZE
   }
 
   const handleCoverError = (e: Event) => {
@@ -120,40 +214,6 @@
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function formatPlayedAt(playedAt?: string): string {
-    if (!playedAt) return '-'
-    try {
-      const date = new Date(playedAt.replace(/-/g, '/'))
-      if (Number.isNaN(date.getTime())) return playedAt
-
-      const now = new Date()
-      const diffMs = now.getTime() - date.getTime()
-      const diffSec = Math.floor(diffMs / 1000)
-      const diffMin = Math.floor(diffSec / 60)
-      const diffHours = Math.floor(diffMin / 60)
-      const diffDays = Math.floor(diffHours / 24)
-
-      if (diffSec < 60) return 'Just now'
-      if (diffMin < 60) return `${diffMin}m ago`
-      if (diffHours < 24 && now.getDate() === date.getDate()) {
-        return `Today ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
-      }
-      if (diffDays === 1) {
-        return `Yesterday ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
-      }
-      return date.toLocaleDateString([], {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      })
-    } catch {
-      return playedAt
-    }
-  }
-
   onMounted(async () => {
     scrollHandler = () => {
       isScrollTopVisible.value = window.scrollY > 320
@@ -161,18 +221,38 @@
 
     window.addEventListener('scroll', scrollHandler, { passive: true })
 
+    loadMoreObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreRows()
+        }
+      },
+      { rootMargin: '400px 0px', threshold: 0.01 },
+    )
+
+    if (loadMoreSentinel.value) {
+      loadMoreObserver.observe(loadMoreSentinel.value)
+    }
+
     if (authStore.isAuthenticated) {
       selectedUserId.value = authStore.user?.id ? Number(authStore.user.id) : 0
+      isInitialized = true
       if (isAdmin.value) {
         usersStore.fetchUsers().catch(() => undefined)
       }
       await loadHistory()
+    } else {
+      isInitialized = true
     }
   })
 
   onUnmounted(() => {
     if (scrollHandler) {
       window.removeEventListener('scroll', scrollHandler)
+    }
+    if (loadMoreObserver) {
+      loadMoreObserver.disconnect()
+      loadMoreObserver = null
     }
     if (historyAbortController) {
       historyAbortController.abort()
@@ -214,17 +294,21 @@
         </div>
         <div class="history-page__actions">
           <div class="history-page__count">
-            <strong>{{ tracks.length }}</strong>
+            <strong>{{ isLoading ? '—' : tracks.length }}</strong>
             <span>played tracks</span>
           </div>
           <button
             class="history-page__refresh"
+            :class="{ 'history-page__refresh--loading': isLoading }"
             type="button"
             :disabled="isLoading"
+            :aria-busy="isLoading"
             title="Refresh history"
             @click="loadHistory(true)"
           >
             <svg
+              class="history-page__refresh-icon"
+              :class="{ 'history-page__refresh-icon--spinning': isLoading }"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -234,7 +318,7 @@
               <path d="M20 7v5h-5M4 17v-5h5" />
               <path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" />
             </svg>
-            Refresh
+            {{ isLoading ? 'Loading...' : 'Refresh' }}
           </button>
         </div>
       </div>
@@ -282,7 +366,7 @@
       </div>
 
       <!-- State: Loading -->
-      <div v-else-if="isLoading && tracks.length === 0" class="album-page__state">
+      <div v-else-if="isLoading" class="album-page__state">
         <svg
           class="album-page__spinner"
           viewBox="0 0 24 24"
@@ -310,7 +394,7 @@
       </div>
 
       <!-- State: Empty -->
-      <div v-else-if="sortedSongs.length === 0" class="album-page__state">
+      <div v-else-if="sortedRows.length === 0" class="album-page__state">
         No listening history found for this user.
       </div>
 
@@ -397,8 +481,8 @@
             </thead>
             <tbody>
               <tr
-                v-for="(song, index) in sortedSongs"
-                :key="`${song.id_music}-${(song as any).played_at || index}`"
+                v-for="(row, index) in visibleRows"
+                :key="row.key"
                 class="song-list__tr history-page__tr"
               >
                 <td class="song-list__td song-list__td--index">{{ index + 1 }}</td>
@@ -406,9 +490,9 @@
                   <div class="song-list__cover-wrapper history-page__cover-wrapper">
                     <div class="song-list__cover-surface">
                       <img
-                        v-if="resolveCoverUrl(song.cover)"
-                        v-img-cache="resolveCoverUrl(song.cover)"
-                        :alt="song.title"
+                        v-if="row.coverUrl"
+                        v-img-cache="row.coverUrl"
+                        :alt="row.song.title"
                         class="song-list__cover"
                         loading="lazy"
                         @error="handleCoverError"
@@ -416,34 +500,48 @@
                       <div v-else class="song-list__cover-placeholder">
                         <img
                           v-img-cache="DEFAULT_COVER"
-                          :alt="song.title"
+                          :alt="row.song.title"
                           class="song-list__cover"
                         />
                       </div>
                     </div>
                     <img
-                      v-if="resolveQualityBadge(song)"
-                      v-img-cache="resolveQualityBadge(song)"
-                      :alt="`${song.codec_name} quality badge`"
+                      v-if="row.qualityBadge"
+                      v-img-cache="row.qualityBadge"
+                      :alt="`${row.song.codec_name} quality badge`"
                       class="song-list__quality-badge"
                     />
                   </div>
-                  <span class="song-list__title" :title="song.title">
-                    {{ song.title }}
+                  <span class="song-list__title" :title="row.song.title">
+                    {{ row.song.title }}
                   </span>
                 </td>
-                <td class="song-list__td song-list__td--artist" :title="song.artist">
-                  <ArtistLinks :artists="song.artists" :fallback="song.artist" />
+                <td class="song-list__td song-list__td--artist" :title="row.song.artist">
+                  <ArtistLinks :artists="row.song.artists" :fallback="row.song.artist" />
                 </td>
                 <td
                   class="song-list__td song-list__td--date"
-                  :title="(song as any).played_at"
+                  :title="row.song.played_at"
                 >
-                  {{ formatPlayedAt((song as any).played_at) }}
+                  {{ row.formattedPlayedAt }}
                 </td>
               </tr>
             </tbody>
           </table>
+
+          <div
+            v-if="hasMoreRows"
+            ref="loadMoreSentinel"
+            class="history-page__load-more"
+          >
+            <button
+              type="button"
+              class="history-page__load-more-btn"
+              @click="loadMoreRows"
+            >
+              Load more ({{ sortedRows.length - visibleRows.length }} remaining)
+            </button>
+          </div>
         </div>
       </div>
     </div>
