@@ -22,6 +22,7 @@ const observer = new IntersectionObserver((entries) => {
 
 export const imageCacheDirective: ObjectDirective<HTMLImageElement, string> = {
   mounted(el: HTMLImageElement, binding: DirectiveBinding<string>) {
+    el.decoding = 'async'
     const url = binding.value;
     if (!url) return;
     

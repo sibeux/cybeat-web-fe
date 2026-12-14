@@ -2,8 +2,12 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/features/auth/index'
 import { isTokenExpired } from '@/features/auth/utils/jwt'
 import { logger } from '@/core/infrastructure/logger'
+import DashboardPage from '@/features/dashboard/pages/DashboardPage.vue'
 import NProgress from 'nprogress'
 import 'nprogress/nprogress.css'
+
+const CHUNK_RELOAD_KEY = 'cybeat:chunk_reload_at'
+const CHUNK_RELOAD_COOLDOWN_MS = 15_000
 
 NProgress.configure({ showSpinner: false })
 /**
@@ -48,7 +52,7 @@ const router = createRouter({
     {
       path: '/',
       name: 'dashboard',
-      component: () => import('@/features/dashboard/pages/DashboardPage.vue'),
+      component: DashboardPage,
     },
 
     // ─── History Route ────────────────────────────────────────────────────────
@@ -74,7 +78,7 @@ const router = createRouter({
     {
       path: '/albums',
       name: 'all-albums',
-      component: () => import('@/features/dashboard/pages/DashboardPage.vue'),
+      component: DashboardPage,
     },
 
     {
@@ -177,9 +181,23 @@ router.afterEach((to) => {
   logger.info('Router', `Navigated to ${to.fullPath} (${String(to.name || 'unnamed')})`)
 })
 
-router.onError((error) => {
+router.onError((error, to) => {
   NProgress.done()
   logger.error('Router', 'Router navigation error', error)
+
+  const message = error instanceof Error ? error.message : String(error)
+  const isChunkError =
+    message.includes('Failed to fetch dynamically imported module') ||
+    message.includes('Importing a module script failed') ||
+    message.includes('error loading dynamically imported module')
+
+  if (isChunkError && typeof window !== 'undefined') {
+    const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+    if (Date.now() - lastReload > CHUNK_RELOAD_COOLDOWN_MS) {
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+      window.location.assign(to?.fullPath || window.location.href)
+    }
+  }
 })
 
 export default router
