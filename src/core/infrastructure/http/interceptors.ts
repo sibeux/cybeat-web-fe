@@ -21,6 +21,8 @@ import { logger } from '@/core/infrastructure/logger'
  */
 export const SESSION_EXPIRED_EVENT = 'cybeat:session-expired'
 
+const REFRESH_TIMEOUT_MS = 8000
+
 let refreshPromise: Promise<string | null> | null = null
 type RetriableRequestConfig = InternalAxiosRequestConfig & {
   __cybeatRetried?: boolean
@@ -39,6 +41,7 @@ async function attemptTokenRefresh(): Promise<string | null> {
     refreshPromise = apiClient
       .post<AuthResponse>('/auth/refresh', null, {
         headers: { Authorization: `Bearer ${refreshToken}` },
+        timeout: REFRESH_TIMEOUT_MS,
       })
       .then(({ data }) => {
         if (data.status !== 'success' || !data.access_token) {

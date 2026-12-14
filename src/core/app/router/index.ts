@@ -140,11 +140,9 @@ router.beforeEach(async (to) => {
   NProgress.start()
   const authStore = useAuthStore()
 
-  // Safety net: if somehow called before session is restored, block navigation.
-  // This should not happen in normal flow given the startup sequence in main.ts.
+  // Wait for initial session restoration so the guard makes decisions with final auth state.
   if (authStore.isInitializing) {
-    logger.warn('RouterGuard', `Blocked navigation to ${to.path} because session is initializing`)
-    return false
+    await authStore.restoreSession()
   }
 
   if (authStore.isAuthenticated && authStore.accessToken) {

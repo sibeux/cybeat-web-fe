@@ -49,29 +49,39 @@ export const useAuthStore = defineStore('auth', () => {
 
   // ─── Actions ─────────────────────────────────────────────────────────────
 
+  let restorePromise: Promise<void> | null = null
+
   /**
    * Restores the authentication session from persisted storage.
-   * Called once at application startup (before mount) in main.ts.
+   * Deduplicates concurrent calls so main.ts and the router guard can safely await it.
    * Sets isInitializing = false when complete so the router guard
    * knows it is safe to make redirect decisions.
    */
   async function restoreSession(): Promise<void> {
-    try {
-      const storedAccess = authStorage.getAccessToken()
-      const storedRefresh = authStorage.getRefreshToken()
+    if (!isInitializing.value) return
+    if (restorePromise) return restorePromise
 
-      if (storedAccess) {
-        if (isTokenExpired(storedAccess)) {
-          await refreshSession()
-        } else {
-          accessToken.value = storedAccess
-          refreshToken.value = storedRefresh
-          user.value = extractUserFromToken(storedAccess)
+    restorePromise = (async () => {
+      try {
+        const storedAccess = authStorage.getAccessToken()
+        const storedRefresh = authStorage.getRefreshToken()
+
+        if (storedAccess) {
+          if (isTokenExpired(storedAccess)) {
+            await refreshSession()
+          } else {
+            accessToken.value = storedAccess
+            refreshToken.value = storedRefresh
+            user.value = extractUserFromToken(storedAccess)
+          }
         }
+      } finally {
+        isInitializing.value = false
+        restorePromise = null
       }
-    } finally {
-      isInitializing.value = false
-    }
+    })()
+
+    return restorePromise
   }
 
   async function refreshSession(): Promise<boolean> {

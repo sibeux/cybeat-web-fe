@@ -5,9 +5,14 @@ const DB_VERSION = 1
 const STORE_NAME = 'app_logs'
 const RETENTION_DAYS = 30 // Retention policy: 30 days
 const MAX_LOG_RETENTION = 10000 // Upper ceiling safety limit
+const PRUNE_WRITE_INTERVAL = 50
+const PRUNE_MIN_INTERVAL_MS = 5 * 60 * 1000
 
 class LogStorage {
   private dbPromise: Promise<IDBDatabase> | null = null
+  private writesSincePrune = 0
+  private lastPruneAt = 0
+  private pruneScheduled = false
 
   private getDB(): Promise<IDBDatabase> {
     if (this.dbPromise) return this.dbPromise
@@ -52,8 +57,28 @@ class LogStorage {
       store.add(entry)
 
       tx.oncomplete = () => {
-        // Prune logs occasionally in background
-        this.pruneOldLogs(db)
+        this.writesSincePrune++
+        const now = Date.now()
+        const shouldPrune =
+          !this.pruneScheduled &&
+          (this.writesSincePrune >= PRUNE_WRITE_INTERVAL ||
+            (this.lastPruneAt > 0 && now - this.lastPruneAt >= PRUNE_MIN_INTERVAL_MS))
+
+        if (shouldPrune) {
+          this.pruneScheduled = true
+          this.writesSincePrune = 0
+          this.lastPruneAt = now
+          const runPrune = () => {
+            this.pruneOldLogs(db).finally(() => {
+              this.pruneScheduled = false
+            })
+          }
+          if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+            window.requestIdleCallback(runPrune, { timeout: 5000 })
+          } else {
+            setTimeout(runPrune, 1000)
+          }
+        }
       }
     } catch {
       // Fallback: silent failure so logging never breaks app execution

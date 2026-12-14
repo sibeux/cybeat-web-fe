@@ -62,21 +62,15 @@ async function bootstrap(): Promise<void> {
   // 2. Set up HTTP interceptors (no store dependency — reads storage only)
   setupInterceptors()
 
-  // 3. Restore auth session from persisted storage
-  //    This MUST complete before router installation so the router guard
-  //    can make correct decisions on first navigation.
-  const authStore = useAuthStore()
-  await authStore.restoreSession()
-
-  // 4. Install Router AFTER auth state is resolved
-  //    This triggers the initial navigation with isInitializing = false
+  // 3. Install Router and kick off session restoration without blocking mount.
+  //    App.vue renders its initialization overlay while isInitializing === true,
+  //    and router.beforeEach awaits restoreSession() before resolving the initial route.
   app.use(router)
 
-  // 5. Wait for the lazy-loaded initial route before mounting the view.
-  //    This prevents RouterView from rendering an empty shell on first load.
-  await router.isReady()
+  const authStore = useAuthStore()
+  void authStore.restoreSession()
 
-  // 6. Mount the fully resolved initial route
+  // 4. Mount immediately so the user sees the app shell/loader instead of a blank page
   app.mount('#app')
   logger.info('Bootstrap', 'CyBeat Web Application mounted successfully.')
 }
