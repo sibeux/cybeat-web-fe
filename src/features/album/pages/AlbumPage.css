@@ -1110,6 +1110,7 @@
 }
 
 .album-page__playlist-select-btn,
+.album-page__playlist-add-btn,
 .album-page__playlist-delete-btn {
   display: inline-flex;
   align-items: center;
@@ -1147,6 +1148,18 @@
   white-space: nowrap;
 }
 
+.album-page__playlist-add-btn {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-subtle, rgba(16, 185, 129, 0.1));
+}
+
+.album-page__playlist-add-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: #fff;
+  background: var(--color-primary);
+}
+
 .album-page__playlist-delete-btn {
   border-color: rgba(239, 68, 68, 0.25);
   color: #ef4444;
@@ -1160,6 +1173,7 @@
 }
 
 .album-page__playlist-delete-btn:disabled,
+.album-page__playlist-add-btn:disabled,
 .album-page__playlist-select-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;

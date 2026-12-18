@@ -37,13 +37,15 @@
   const removingFromPlaylistId = ref<number | null>(null)
   const isPlaylistPickerBusy = computed(() => addingToPlaylistId.value !== null || removingFromPlaylistId.value !== null)
   const removingSongId = ref<number | null>(null)
-  const isBulkDeleteMode = ref(false)
+  const isBulkSelectMode = ref(false)
   const selectedSongIds = ref<number[]>([])
   const isSongDeleteConfirmOpen = ref(false)
   const pendingSongDeleteIds = ref<number[]>([])
   const isDeletingSongs = ref(false)
   const songDeleteError = ref('')
   const selectedSongForPlaylist = ref<Song | null>(null)
+  const bulkPlaylistSongIds = ref<number[]>([])
+  const isBulkPlaylistPicker = computed(() => bulkPlaylistSongIds.value.length > 0)
   const playlistPickerError = ref('')
   const playlistActionNotice = ref('')
   const playlistActionIsError = ref(false)
@@ -150,6 +152,7 @@
   )
   const id = computed(() => Number(route.params.id))
   const canAddSongsToPlaylist = computed(() => ['album', 'category'].includes(type.value))
+  const canBulkSelectSongs = computed(() => canAddSongsToPlaylist.value || type.value === 'playlist')
 
   // Prepare authoritative flags with the page, then reuse this album in the editor.
   watch([id, type, isAdmin], async ([albumId, pageType, admin], _previous, onCleanup) => {
@@ -299,6 +302,7 @@
       void router.push('/login')
       return
     }
+    bulkPlaylistSongIds.value = []
     selectedSongForPlaylist.value = song
     playlistPickerError.value = ''
     isPlaylistPickerOpen.value = true
@@ -313,9 +317,41 @@
     }
   }
 
+  const openBulkPlaylistPicker = async (songIds: number[]) => {
+    const uniqueIds = [...new Set(songIds)].filter((songId) => songId > 0)
+    if (uniqueIds.length === 0) return
+
+    if (!authStore.isAuthenticated) {
+      void router.push('/login')
+      return
+    }
+
+    if (uniqueIds.length === 1) {
+      const singleSong = songs.value.find((song) => song.id_music === uniqueIds[0])
+      if (singleSong) {
+        await openPlaylistPicker(singleSong)
+        return
+      }
+    }
+
+    selectedSongForPlaylist.value = null
+    bulkPlaylistSongIds.value = uniqueIds
+    playlistPickerError.value = ''
+    isPlaylistPickerOpen.value = true
+    isLoadingPlaylists.value = true
+    try {
+      const response = await playlistApi.list()
+      playlistOptions.value = response.data.data || []
+    } catch (requestError: any) {
+      playlistPickerError.value = requestError.response?.data?.message || 'Could not load your playlists.'
+    } finally {
+      isLoadingPlaylists.value = false
+    }
+  }
+
   const openSongOptions = async (event: MouseEvent, song: Song) => {
     event.preventDefault()
-    if (type.value === 'playlist' && isBulkDeleteMode.value) return
+    if (canBulkSelectSongs.value && isBulkSelectMode.value) return
     const anchor = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect()
     const clickX = event.clientX || anchor?.right || 8
     const clickY = event.clientY || anchor?.bottom || 8
@@ -379,18 +415,45 @@
     if (isPlaylistPickerBusy.value) return
     isPlaylistPickerOpen.value = false
     selectedSongForPlaylist.value = null
+    bulkPlaylistSongIds.value = []
     playlistPickerError.value = ''
   }
 
   const addSongToPlaylist = async (playlist: PlaylistOption) => {
+    if (isPlaylistPickerBusy.value) return
+
+    if (isBulkPlaylistPicker.value) {
+      const songIds = [...bulkPlaylistSongIds.value]
+      if (songIds.length === 0) return
+      addingToPlaylistId.value = playlist.id
+      playlistPickerError.value = ''
+      try {
+        const response = await playlistTracksApi.addMany(playlist.id, songIds)
+        isPlaylistPickerOpen.value = false
+        bulkPlaylistSongIds.value = []
+        isBulkSelectMode.value = false
+        selectedSongIds.value = []
+        showPlaylistNotice(response.data.message || `Added ${songIds.length} songs to ${playlist.title}.`)
+      } catch (requestError: any) {
+        playlistPickerError.value = requestError.response?.data?.message || 'Could not add the selected songs.'
+      } finally {
+        addingToPlaylistId.value = null
+      }
+      return
+    }
+
     const song = selectedSongForPlaylist.value
-    if (!song || isPlaylistPickerBusy.value) return
+    if (!song) return
     addingToPlaylistId.value = playlist.id
     playlistPickerError.value = ''
     try {
       const response = await playlistTracksApi.add(playlist.id, song.id_music)
       isPlaylistPickerOpen.value = false
       selectedSongForPlaylist.value = null
+      if (isBulkSelectMode.value) {
+        isBulkSelectMode.value = false
+        selectedSongIds.value = []
+      }
       showPlaylistNotice(response.data.message || `Added to ${playlist.title}.`)
     } catch (requestError: any) {
       playlistPickerError.value = requestError.response?.data?.message || 'Could not add this song.'
@@ -420,8 +483,8 @@
     }
   }
 
-  const toggleBulkDeleteMode = () => {
-    isBulkDeleteMode.value = !isBulkDeleteMode.value
+  const toggleBulkSelectMode = () => {
+    isBulkSelectMode.value = !isBulkSelectMode.value
     selectedSongIds.value = []
   }
 
@@ -658,7 +721,7 @@
 
   // Watcher untuk pencarian dengan debounce ketika type adalah category atau playlist
   watch(searchQuery, (newVal) => {
-    if (isBulkDeleteMode.value) selectedSongIds.value = []
+    if (isBulkSelectMode.value) selectedSongIds.value = []
     if (!isServerSearchAndSort.value) return
 
     const trimmed = newVal.trim()
@@ -694,8 +757,9 @@
         isEditAlbumOpen.value = false
         isEditPlaylistOpen.value = false
         playlistMetadata.value = null
-        isBulkDeleteMode.value = false
+        isBulkSelectMode.value = false
         selectedSongIds.value = []
+        bulkPlaylistSongIds.value = []
         closeSongOptions()
         isSongDeleteConfirmOpen.value = false
         pendingSongDeleteIds.value = []
@@ -1267,23 +1331,33 @@
               </span>
             </div>
 
-            <div v-if="type === 'playlist'" class="album-page__playlist-controls">
+            <div v-if="canBulkSelectSongs" class="album-page__playlist-controls">
               <button
                 type="button"
                 class="album-page__playlist-select-btn"
-                :class="{ 'album-page__playlist-select-btn--active': isBulkDeleteMode }"
-                :aria-pressed="isBulkDeleteMode"
-                @click="toggleBulkDeleteMode"
+                :class="{ 'album-page__playlist-select-btn--active': isBulkSelectMode }"
+                :aria-pressed="isBulkSelectMode"
+                @click="toggleBulkSelectMode"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                   <rect x="4" y="4" width="16" height="16" rx="3" />
-                  <path v-if="isBulkDeleteMode" d="m8 12 2.5 2.5L16 9" />
+                  <path v-if="isBulkSelectMode" d="m8 12 2.5 2.5L16 9" />
                 </svg>
-                {{ isBulkDeleteMode ? 'Cancel' : 'Select songs' }}
+                {{ isBulkSelectMode ? 'Cancel' : 'Select songs' }}
               </button>
-              <template v-if="isBulkDeleteMode">
+              <template v-if="isBulkSelectMode">
                 <span class="album-page__playlist-selected-count">{{ selectedSongIds.length }} selected</span>
                 <button
+                  v-if="canAddSongsToPlaylist"
+                  type="button"
+                  class="album-page__playlist-add-btn"
+                  :disabled="selectedSongIds.length === 0 || isPlaylistPickerBusy"
+                  @click="openBulkPlaylistPicker(selectedSongIds)"
+                >
+                  Add to playlist
+                </button>
+                <button
+                  v-if="type === 'playlist'"
                   type="button"
                   class="album-page__playlist-delete-btn"
                   :disabled="selectedSongIds.length === 0 || isDeletingSongs"
@@ -1516,7 +1590,7 @@
                 >
                   <span class="song-list__th-content">
                     <input
-                      v-if="type === 'playlist' && isBulkDeleteMode"
+                      v-if="canBulkSelectSongs && isBulkSelectMode"
                       type="checkbox"
                       class="playlist-track-checkbox"
                       aria-label="Select all visible songs"
@@ -1526,7 +1600,7 @@
                     />
                     <span v-else>#</span>
                     <svg
-                      v-if="sortMode === 'default' && !(type === 'playlist' && isBulkDeleteMode)"
+                      v-if="sortMode === 'default' && !(canBulkSelectSongs && isBulkSelectMode)"
                       class="song-list__th-arrow"
                       :class="{ 'song-list__th-arrow--desc': sortDirection === 'desc' }"
                       viewBox="0 0 24 24"
@@ -1636,12 +1710,12 @@
               >
                 <td class="song-list__td song-list__td--index">
                   <input
-                    v-if="type === 'playlist' && isBulkDeleteMode"
+                    v-if="canBulkSelectSongs && isBulkSelectMode"
                     type="checkbox"
                     class="playlist-track-checkbox"
                     :aria-label="`Select ${song.title}`"
                     :checked="selectedSongIds.includes(song.id_music)"
-                    :disabled="isDeletingSongs"
+                    :disabled="isDeletingSongs || isPlaylistPickerBusy"
                     @click.stop
                     @change="toggleSongSelection(song.id_music)"
                   />
@@ -1728,7 +1802,7 @@
                 </td>
                 <td v-if="canAddSongsToPlaylist || type === 'playlist'" class="song-list__td song-list__td--actions">
                   <button
-                    v-if="!(type === 'playlist' && isBulkDeleteMode)"
+                    v-if="!(canBulkSelectSongs && isBulkSelectMode)"
                     type="button"
                     class="song-list__action-btn song-list__action-btn--menu"
                     :aria-label="`Options for ${song.title}`"
@@ -1794,9 +1868,10 @@
       <section class="playlist-picker" role="dialog" aria-modal="true" aria-labelledby="playlist-picker-title">
         <header class="playlist-picker__header">
           <div>
-            <span class="playlist-picker__eyebrow">ADD SONG</span>
+            <span class="playlist-picker__eyebrow">{{ isBulkPlaylistPicker ? 'ADD SONGS' : 'ADD SONG' }}</span>
             <h2 id="playlist-picker-title">Choose a playlist</h2>
-            <p v-if="selectedSongForPlaylist" :title="selectedSongForPlaylist.title">{{ selectedSongForPlaylist.title }}</p>
+            <p v-if="isBulkPlaylistPicker">{{ bulkPlaylistSongIds.length }} songs selected</p>
+            <p v-else-if="selectedSongForPlaylist" :title="selectedSongForPlaylist.title">{{ selectedSongForPlaylist.title }}</p>
           </div>
           <button type="button" aria-label="Close" :disabled="isPlaylistPickerBusy" @click="closePlaylistPicker">×</button>
         </header>
@@ -1849,7 +1924,7 @@
         </div>
         <div v-else-if="!playlistPickerError" class="playlist-picker__state">
           <strong>No playlists yet</strong>
-          <span>Create a playlist first, then add this song.</span>
+          <span>Create a playlist first, then add {{ isBulkPlaylistPicker ? 'these songs' : 'this song' }}.</span>
           <button type="button" @click="closePlaylistPicker(); goToDashboard()">Go to playlists</button>
         </div>
         <p v-if="playlistPickerError" class="playlist-picker__error" role="alert">{{ playlistPickerError }}</p>

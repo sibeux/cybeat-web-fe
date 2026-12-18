@@ -3,6 +3,9 @@ import apiClient from '@/core/infrastructure/http/axios'
 interface PlaylistTrackResponse {
   status: string
   message?: string
+  added_count?: number
+  skipped_count?: number
+  removed_count?: number
 }
 
 export const playlistTracksApi = {
@@ -10,6 +13,12 @@ export const playlistTracksApi = {
     return apiClient.post<PlaylistTrackResponse>('/music/playlist/tracks.php', {
       playlist_id: playlistId,
       song_id: songId,
+    })
+  },
+  addMany(playlistId: number, songIds: number[]) {
+    return apiClient.post<PlaylistTrackResponse>('/music/playlist/tracks.php', {
+      playlist_id: playlistId,
+      song_ids: songIds,
     })
   },
   remove(playlistId: number, songId: number) {
