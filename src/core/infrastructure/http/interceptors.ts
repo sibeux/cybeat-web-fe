@@ -20,30 +20,91 @@ import { logger } from '@/core/infrastructure/logger'
  * on feature stores or Vue Router.
  */
 export const SESSION_EXPIRED_EVENT = 'cybeat:session-expired'
+export const TOKEN_REFRESHED_EVENT = 'cybeat:token-refreshed'
 
-const REFRESH_TIMEOUT_MS = 8000
+const REFRESH_TIMEOUT_MS = 15_000
+const REFRESH_LOCK_NAME = 'cybeat:token-refresh'
+
+interface RefreshOptions {
+  /** Force a refresh even if the current access token is not yet expired (e.g. proactive timer). */
+  force?: boolean
+  /** Access token that triggered a 401 response, used to detect if another tab already refreshed it. */
+  failedAccessToken?: string
+}
 
 let refreshPromise: Promise<string | null> | null = null
 type RetriableRequestConfig = InternalAxiosRequestConfig & {
   __cybeatRetried?: boolean
 }
 
-async function attemptTokenRefresh(): Promise<string | null> {
-  const refreshToken = authStorage.getRefreshToken()
-  if (!refreshToken) {
-    logger.warn('HttpAuth', 'Refresh token not found during refresh attempt')
-    return null
+async function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return (await navigator.locks.request(REFRESH_LOCK_NAME, task)) as T
   }
+  return task()
+}
 
-  logger.info('HttpAuth', 'Attempting to refresh access token...')
+function isDefinitiveRefreshFailure(error: unknown): boolean {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status
+    // Only treat explicit auth rejections (401/400) as expired/invalid session.
+    // Network errors, timeouts (no status), and 5xx server errors are transient.
+    return status === 401 || status === 400
+  }
+  return true
+}
 
+function extractBearerToken(headerValue: unknown): string | undefined {
+  if (typeof headerValue !== 'string') return undefined
+  const match = headerValue.match(/^Bearer\s+(\S+)$/i)
+  return match?.[1]
+}
+
+async function attemptTokenRefresh(options: RefreshOptions = {}): Promise<string | null> {
   if (!refreshPromise) {
-    refreshPromise = apiClient
-      .post<AuthResponse>('/auth/refresh', null, {
-        headers: { Authorization: `Bearer ${refreshToken}` },
-        timeout: REFRESH_TIMEOUT_MS,
-      })
-      .then(({ data }) => {
+    const initialAccessToken = authStorage.getAccessToken()
+
+    refreshPromise = withRefreshLock(async () => {
+      const currentAccessToken = authStorage.getAccessToken()
+
+      // If another tab already refreshed the access token while we waited for the lock, adopt it.
+      if (
+        currentAccessToken &&
+        currentAccessToken !== initialAccessToken &&
+        !isTokenExpired(currentAccessToken)
+      ) {
+        logger.info('HttpAuth', 'Adopted fresh access token refreshed by another tab')
+        window.dispatchEvent(new CustomEvent(TOKEN_REFRESHED_EVENT))
+        return currentAccessToken
+      }
+
+      // If not forced and the stored access token is already valid (and different from any 401 token), reuse it.
+      if (
+        !options.force &&
+        currentAccessToken &&
+        !isTokenExpired(currentAccessToken) &&
+        (!options.failedAccessToken || currentAccessToken !== options.failedAccessToken)
+      ) {
+        window.dispatchEvent(new CustomEvent(TOKEN_REFRESHED_EVENT))
+        return currentAccessToken
+      }
+
+      const refreshToken = authStorage.getRefreshToken()
+      if (!refreshToken) {
+        logger.warn('HttpAuth', 'Refresh token not found during refresh attempt')
+        authStorage.clearAll()
+        window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))
+        return null
+      }
+
+      logger.info('HttpAuth', 'Attempting to refresh access token...')
+
+      try {
+        const { data } = await apiClient.post<AuthResponse>('/auth/refresh', null, {
+          headers: { Authorization: `Bearer ${refreshToken}` },
+          timeout: REFRESH_TIMEOUT_MS,
+        })
+
         if (data.status !== 'success' || !data.access_token) {
           throw new Error(data.message || 'Unable to refresh session')
         }
@@ -53,29 +114,48 @@ async function attemptTokenRefresh(): Promise<string | null> {
         if (data.refresh_token) {
           authStorage.setRefreshToken(data.refresh_token)
         }
+        window.dispatchEvent(new CustomEvent(TOKEN_REFRESHED_EVENT))
         return data.access_token
-      })
-      .catch((err) => {
-        logger.warn('HttpAuth', 'Token refresh failed', undefined, err)
+      } catch (err) {
+        // Fallback for browsers without Web Locks: check if another tab rotated the token concurrently.
+        const latestRefreshToken = authStorage.getRefreshToken()
+        const latestAccessToken = authStorage.getAccessToken()
+        if (
+          latestRefreshToken &&
+          latestRefreshToken !== refreshToken &&
+          latestAccessToken &&
+          !isTokenExpired(latestAccessToken)
+        ) {
+          logger.info('HttpAuth', 'Refresh token was rotated by another tab; adopting fresh token')
+          window.dispatchEvent(new CustomEvent(TOKEN_REFRESHED_EVENT))
+          return latestAccessToken
+        }
+
+        if (isDefinitiveRefreshFailure(err)) {
+          logger.warn('HttpAuth', 'Session expired. Broadcasting expiration event', undefined, err)
+          authStorage.clearAll()
+          window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))
+        } else {
+          logger.warn(
+            'HttpAuth',
+            'Token refresh failed due to transient network/server error. Keeping session tokens',
+            undefined,
+            err,
+          )
+        }
+
         return null
-      })
-      .finally(() => {
-        refreshPromise = null
-      })
+      }
+    }).finally(() => {
+      refreshPromise = null
+    })
   }
 
-  const accessToken = await refreshPromise
-  if (!accessToken) {
-    logger.warn('HttpAuth', 'Session expired. Broadcasting expiration event')
-    authStorage.clearAll()
-    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))
-  }
-
-  return accessToken
+  return refreshPromise
 }
 
-export function refreshAccessToken(): Promise<string | null> {
-  return attemptTokenRefresh()
+export function refreshAccessToken(options?: RefreshOptions): Promise<string | null> {
+  return attemptTokenRefresh(options)
 }
 
 function isRefreshRequest(config?: InternalAxiosRequestConfig): boolean {
@@ -127,7 +207,8 @@ export function setupInterceptors(): void {
 
       if (status === 401 && !isRefreshRequest(requestConfig) && !requestConfig?.__cybeatRetried) {
         logger.warn('HttpInterceptor', `Received 401 for ${method} ${url}. Retrying with fresh token...`)
-        return attemptTokenRefresh().then((newAccessToken) => {
+        const failedAccessToken = extractBearerToken(requestConfig?.headers?.Authorization)
+        return attemptTokenRefresh({ failedAccessToken }).then((newAccessToken) => {
           if (!newAccessToken || !requestConfig) {
             return Promise.reject(error)
           }

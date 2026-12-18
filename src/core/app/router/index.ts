@@ -152,7 +152,7 @@ router.beforeEach(async (to) => {
   if (authStore.isAuthenticated && authStore.accessToken) {
     if (isTokenExpired(authStore.accessToken)) {
       const refreshed = await authStore.refreshSession()
-      if (!refreshed) {
+      if (!refreshed && !authStore.isAuthenticated) {
         logger.warn('RouterGuard', 'Session expired during navigation guard. Redirecting to login')
         return { name: 'login', query: { redirect: to.fullPath } }
       }

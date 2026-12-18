@@ -51,6 +51,22 @@ export const useAuthStore = defineStore('auth', () => {
 
   let restorePromise: Promise<void> | null = null
 
+  function syncFromStorage(): void {
+    const storedAccess = authStorage.getAccessToken()
+    const storedRefresh = authStorage.getRefreshToken()
+
+    if (!storedAccess && !storedRefresh) {
+      accessToken.value = null
+      refreshToken.value = null
+      user.value = null
+      return
+    }
+
+    accessToken.value = storedAccess
+    refreshToken.value = storedRefresh
+    user.value = storedAccess ? extractUserFromToken(storedAccess) : null
+  }
+
   /**
    * Restores the authentication session from persisted storage.
    * Deduplicates concurrent calls so main.ts and the router guard can safely await it.
@@ -66,12 +82,17 @@ export const useAuthStore = defineStore('auth', () => {
         const storedAccess = authStorage.getAccessToken()
         const storedRefresh = authStorage.getRefreshToken()
 
-        if (storedAccess) {
-          if (isTokenExpired(storedAccess)) {
-            await refreshSession()
-          } else {
+        if (storedAccess && !isTokenExpired(storedAccess)) {
+          accessToken.value = storedAccess
+          refreshToken.value = storedRefresh
+          user.value = extractUserFromToken(storedAccess)
+        } else if (storedRefresh) {
+          const refreshed = await refreshSession()
+          // On transient network/server errors during startup, preserve the existing tokens
+          // so the user isn't forcibly logged out while offline.
+          if (!refreshed && storedAccess && authStorage.getRefreshToken()) {
             accessToken.value = storedAccess
-            refreshToken.value = storedRefresh
+            refreshToken.value = authStorage.getRefreshToken()
             user.value = extractUserFromToken(storedAccess)
           }
         }
@@ -84,12 +105,15 @@ export const useAuthStore = defineStore('auth', () => {
     return restorePromise
   }
 
-  async function refreshSession(): Promise<boolean> {
-    const newAccessToken = await refreshAccessToken()
+  async function refreshSession(options?: { force?: boolean }): Promise<boolean> {
+    const newAccessToken = await refreshAccessToken(options)
     const newRefreshToken = authStorage.getRefreshToken()
 
-    if (!newAccessToken || !newRefreshToken) {
-      clearSession()
+    if (!newAccessToken) {
+      // Only clear in-memory session if storage was cleared (definitive auth failure).
+      if (!newRefreshToken) {
+        clearSession()
+      }
       return false
     }
 
@@ -198,6 +222,7 @@ export const useAuthStore = defineStore('auth', () => {
     // Actions
     restoreSession,
     refreshSession,
+    syncFromStorage,
     login,
     register,
     logout,
