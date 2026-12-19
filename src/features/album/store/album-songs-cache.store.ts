@@ -84,11 +84,15 @@ export const useAlbumSongsCacheStore = defineStore('albumSongsCache', () => {
     }
   }
 
-  // Clear cached album entries when auth state or role changes to prevent cross-role leaks.
+  // Clear cached album entries on logout or role switch after session initialization,
+  // avoiding accidental cache wipes while restoreSession() is completing.
   watch(
-    () => [authStore.isAuthenticated, authStore.user?.role] as const,
-    () => {
-      clearAll()
+    () => [authStore.isAuthenticated, authStore.user?.role, authStore.isInitializing] as const,
+    ([isAuthenticated, role, isInitializing], [prevAuthenticated, prevRole, wasInitializing]) => {
+      if (isInitializing || wasInitializing) return
+      if (prevAuthenticated !== isAuthenticated || prevRole !== role) {
+        clearAll()
+      }
     },
     { flush: 'sync' },
   )
