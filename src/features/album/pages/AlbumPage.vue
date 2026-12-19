@@ -9,6 +9,7 @@
   import type { Song } from '../types/song.types'
   import ArtistLinks from '@/features/artist/components/ArtistLinks.vue'
   import { usePlayerStore } from '../store/player.store'
+  import { useAlbumSongsCacheStore } from '../store/album-songs-cache.store'
   import { storeToRefs } from 'pinia'
   import { useTitle } from '@/core/shared/composables/useTitle'
   import { useAuthStore } from '@/features/auth/index'
@@ -23,6 +24,7 @@
   const route = useRoute()
   const router = useRouter()
   const playerStore = usePlayerStore()
+  const albumSongsCache = useAlbumSongsCacheStore()
   const authStore = useAuthStore()
   const dashboardStore = useDashboardStore()
   const { currentSong, isPlaying } = storeToRefs(playerStore)
@@ -612,28 +614,60 @@
     if (songsAbortController) {
       songsAbortController.abort()
     }
-    songsAbortController = new AbortController()
+    const currentController = new AbortController()
+    songsAbortController = currentController
+
+    let isBackgroundRevalidate = false
 
     try {
       if (currentType === 'playlist' && !isRefetch) {
         const playlistResponse = await playlistApi.list()
+        if (songsAbortController !== currentController || currentController.signal.aborted) return
         playlistMetadata.value = (playlistResponse.data.data || []).find((playlist) => playlist.id === currentId) || null
         if (!playlistMetadata.value) throw new Error('Playlist not found.')
         stateAlbumName.value = playlistMetadata.value.title
       }
-      if (isRefetch) {
-        isSearching.value = true
-      } else {
-        isLoading.value = true
-      }
+
       error.value = null
+
       if (!isRefetch && ['album', 'playlist', 'category'].includes(currentType)) {
-        const pinResponse = await pinApi.status(currentType as PinnableType, currentId)
-        isPinned.value = Boolean(pinResponse.data.data?.pinned)
+        void pinApi
+          .status(currentType as PinnableType, currentId)
+          .then((pinResponse) => {
+            if (songsAbortController === currentController && !currentController.signal.aborted) {
+              isPinned.value = Boolean(pinResponse.data.data?.pinned)
+            }
+          })
+          .catch(() => {
+            // Keep existing pin state if status check fails.
+          })
+      }
+
+      if (currentType === 'album' && !isRefetch) {
+        const cached = albumSongsCache.getEntry(currentId)
+        if (cached) {
+          songs.value = [...cached.entry.songs]
+          unfilteredSongs.value = [...cached.entry.songs]
+          totalSongs.value = cached.entry.total
+          isLoading.value = false
+          isSearching.value = false
+          if (!cached.isStale) {
+            return
+          }
+          isBackgroundRevalidate = true
+        }
+      }
+
+      if (!isBackgroundRevalidate) {
+        if (isRefetch) {
+          isSearching.value = true
+        } else {
+          isLoading.value = true
+        }
       }
 
       const options: GetSongsParams = {
-        signal: songsAbortController.signal,
+        signal: currentController.signal,
       }
       if (isServerSearchAndSort.value) {
         if (searchQuery.value.trim()) {
@@ -651,23 +685,33 @@
 
       const requestedSearch = options.search || ''
       const response = await albumApi.getSongs(currentType, currentId, options)
-      songs.value = response.data.data || []
+      if (songsAbortController !== currentController || currentController.signal.aborted) return
+
+      const fetchedSongs = response.data.data || []
+      songs.value = fetchedSongs
       // Keep playback context independent from server-side search results.
       if (!requestedSearch && !searchQuery.value.trim()) {
-        unfilteredSongs.value = [...songs.value]
+        unfilteredSongs.value = [...fetchedSongs]
       }
       // Simpan total lagu asli ketika tidak sedang melakukan pencarian
       if (!searchQuery.value.trim() || totalSongs.value === 0) {
-        totalSongs.value = (response.data as any).total || songs.value.length
+        totalSongs.value = (response.data as any).total || fetchedSongs.length
+      }
+      if (currentType === 'album') {
+        albumSongsCache.setEntry(currentId, fetchedSongs, totalSongs.value)
       }
     } catch (err: any) {
       if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
         return
       }
-      error.value = err.response?.data?.message || err.message || 'Failed to load data'
+      if (!isBackgroundRevalidate && songsAbortController === currentController) {
+        error.value = err.response?.data?.message || err.message || 'Failed to load data'
+      }
     } finally {
-      isLoading.value = false
-      isSearching.value = false
+      if (songsAbortController === currentController) {
+        isLoading.value = false
+        isSearching.value = false
+      }
     }
   }
 
@@ -1026,6 +1070,12 @@
       songs.value = songs.value.map((song) => ({ ...song, album: command.name }))
       unfilteredSongs.value = unfilteredSongs.value.map((song) => ({ ...song, album: command.name }))
       if (editableAlbum.value) {
+        const privacyChanged = Boolean(editableAlbum.value.is_private) !== Boolean(command.is_private)
+        if (privacyChanged) {
+          albumSongsCache.invalidate(editableAlbum.value.id)
+        } else {
+          albumSongsCache.updateAlbumName(editableAlbum.value.id, command.name)
+        }
         editableAlbum.value = {
           ...editableAlbum.value,
           name: command.name,
