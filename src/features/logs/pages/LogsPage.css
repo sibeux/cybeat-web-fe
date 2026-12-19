@@ -318,7 +318,7 @@
 
 .log-row__summary {
   display: grid;
-  grid-template-columns: 80px 60px 140px 1fr 30px;
+  grid-template-columns: 176px 60px 140px 1fr 30px;
   align-items: center;
   gap: 0.75rem;
   padding: 0.625rem 1.25rem;
@@ -581,7 +581,11 @@
 /* ── Responsive ──────────────────────────────────────── */
 @media (max-width: 768px) {
   .log-row__summary {
-    grid-template-columns: 70px 50px 1fr 24px;
+    grid-template-columns: 148px 50px 1fr 24px;
+  }
+  .log-row__time {
+    white-space: normal;
+    line-height: 1.25;
   }
   .log-row__context {
     display: none;

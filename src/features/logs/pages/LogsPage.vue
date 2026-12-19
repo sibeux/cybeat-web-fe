@@ -254,7 +254,12 @@ function exportAsText() {
 function formatTime(iso: string) {
   try {
     const d = new Date(iso)
-    return d.toTimeString().split(' ')[0] + '.' + String(d.getMilliseconds()).padStart(3, '0')
+    if (Number.isNaN(d.getTime())) return iso
+    const year = d.getFullYear()
+    const month = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    const time = d.toTimeString().split(' ')[0] + '.' + String(d.getMilliseconds()).padStart(3, '0')
+    return `${year}-${month}-${day} ${time}`
   } catch {
     return iso
   }
