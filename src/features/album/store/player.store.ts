@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import type { Song } from '../types/song.types'
 import { albumApi } from '../api/album.api'
 import { logger } from '@/core/infrastructure/logger'
+import { useAuthStore } from '@/features/auth'
 
 export interface PlaybackAlbum {
   type: string
@@ -708,6 +709,15 @@ export const usePlayerStore = defineStore('player', () => {
     audio.removeAttribute('src')
     audio.load()
   }
+
+  // Clear player state, audio, and v2 queue caches on login, logout, or account switch
+  const authStore = useAuthStore()
+  watch(
+    () => `${authStore.isAuthenticated}:${authStore.user?.id ?? ''}`,
+    () => {
+      closePlayer()
+    },
+  )
 
   return {
     currentSong,
