@@ -1,51 +1,45 @@
-import { DirectiveBinding, ObjectDirective } from 'vue';
-import { getCachedImage } from '../utils/imageCache';
+import type { DirectiveBinding, ObjectDirective } from 'vue'
 
-const observer = new IntersectionObserver((entries) => {
-  entries.forEach((entry) => {
-    if (entry.isIntersecting) {
-      const el = entry.target as HTMLImageElement;
-      const url = el.dataset.src;
-      if (url) {
-        observer.unobserve(el);
-        
-        getCachedImage(url).then((finalUrl) => {
-          el.src = finalUrl;
-        });
-      }
+function normalizeImageUrl(url: string): string {
+  if (!url) return ''
+  if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('/')) {
+    return url
+  }
+
+  // Fix trailing slash issue for API endpoints to prevent CORS 301 redirects
+  if (url.includes('/api/')) {
+    return url.replace(/([^/])\?/, '$1/?')
+  }
+
+  return url
+}
+
+function applyImageSrc(el: HTMLImageElement, rawUrl: string | undefined) {
+  const normalizedUrl = rawUrl ? normalizeImageUrl(rawUrl) : ''
+  if (!normalizedUrl) {
+    if (el.getAttribute('src')) {
+      el.removeAttribute('src')
     }
-  });
-}, {
-  rootMargin: '200px 0px',
-  threshold: 0.01
-});
+    return
+  }
+
+  if (!el.getAttribute('loading')) {
+    el.loading = 'lazy'
+  }
+
+  if (el.getAttribute('src') !== normalizedUrl) {
+    el.src = normalizedUrl
+  }
+}
 
 export const imageCacheDirective: ObjectDirective<HTMLImageElement, string> = {
   mounted(el: HTMLImageElement, binding: DirectiveBinding<string>) {
-    el.decoding = 'async'
-    const url = binding.value;
-    if (!url) return;
-    
-    el.dataset.src = url;
-    observer.observe(el);
-  },
-  
-  updated(el: HTMLImageElement, binding: DirectiveBinding<string>) {
-    if (binding.value !== binding.oldValue) {
-      const newUrl = binding.value;
-      if (!newUrl) {
-        el.src = '';
-        el.dataset.src = '';
-        observer.unobserve(el);
-        return;
-      }
-      
-      el.dataset.src = newUrl;
-      observer.observe(el);
-    }
+    applyImageSrc(el, binding.value)
   },
 
-  unmounted(el: HTMLImageElement) {
-    observer.unobserve(el);
-  }
-};
+  updated(el: HTMLImageElement, binding: DirectiveBinding<string>) {
+    if (binding.value !== binding.oldValue) {
+      applyImageSrc(el, binding.value)
+    }
+  },
+}
