@@ -60,18 +60,27 @@
     return items.sort(compareLibraryItems)
   })
   const sidebarPlaylists = computed(() => [...playlists.value].sort(compareLibraryItems))
-  const sidebarPinBusy = ref(false)
+  const sidebarPinBusyIds = ref<Record<string, boolean>>({})
+  const getSidebarPinKey = (item: { type: string; id: number | string }) => `${item.type}:${item.id}`
   const toggleSidebarPin = async (item: (typeof sidebarLibraryItems.value)[number]) => {
-    if (sidebarPinBusy.value || !authStore.isAuthenticated) return
-    sidebarPinBusy.value = true
+    const key = getSidebarPinKey(item)
+    if (sidebarPinBusyIds.value[key] || !authStore.isAuthenticated) return
+    const identity = authStore.user?.id
     const wasPinned = item.pin_at
+    sidebarPinBusyIds.value[key] = true
+    libraryStore.libraryError = null
+    item.pin_at = wasPinned ? null : new Date().toISOString()
     try {
       const type = item.type as PinnableType
       if (wasPinned) await pinApi.unpin(type, Number(item.id))
       else await pinApi.pin(type, Number(item.id))
-      item.pin_at = wasPinned ? null : new Date().toISOString()
-    } catch { libraryStore.libraryError = 'Could not update pin. Please try again.' }
-    finally { sidebarPinBusy.value = false }
+    } catch {
+      if (!authStore.isAuthenticated || authStore.user?.id !== identity) return
+      item.pin_at = wasPinned
+      libraryStore.libraryError = 'Could not update pin. Please try again.'
+    } finally {
+      delete sidebarPinBusyIds.value[key]
+    }
   }
   const showScrollTop = ref(false)
   const playlistDialogOpen = ref(false)
@@ -413,7 +422,7 @@
                 </div>
                 <span class="dashboard__sidebar-sub">{{ item.type === 'album' ? item.author || 'Album' : item.type === 'playlist' ? 'Playlist' : 'Category' }}</span>
               </div>
-              <button type="button" class="dashboard__library-pin" :class="{ 'dashboard__library-pin--active': item.pin_at }" :title="item.pin_at ? 'Unpin' : 'Pin to top'" :aria-label="item.pin_at ? 'Unpin ' + item.title : 'Pin ' + item.title" :disabled="sidebarPinBusy || !authStore.isAuthenticated" @click.stop="toggleSidebarPin(item)">
+              <button type="button" class="dashboard__library-pin" :class="{ 'dashboard__library-pin--active': item.pin_at }" :title="item.pin_at ? 'Unpin' : 'Pin to top'" :aria-label="item.pin_at ? 'Unpin ' + item.title : 'Pin ' + item.title" :disabled="Boolean(sidebarPinBusyIds[getSidebarPinKey(item)]) || !authStore.isAuthenticated" @click.stop="toggleSidebarPin(item)">
                 <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true"><path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l.8.8.8-.8v-6H18v-2l-2-2z" /></svg>
               </button>
               <svg
