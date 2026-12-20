@@ -31,6 +31,42 @@ export interface GetSongsParams {
   signal?: AbortSignal;
 }
 
+export interface GetSongsV2Params extends GetSongsParams {
+  limit?: number;
+  cursor?: string | null;
+  include_total?: boolean;
+}
+
+export interface SongsV2Meta {
+  limit: number;
+  has_more: boolean;
+  next_cursor: string | null;
+  total: number | null;
+}
+
+export interface SongsV2Response {
+  status: 'success';
+  data: Song[];
+  meta: SongsV2Meta;
+}
+
+export interface SongIdsV2Response {
+  status: 'success';
+  data: number[];
+  meta: {
+    total: number;
+  };
+}
+
+export interface SongsByIdsV2Response {
+  status: 'success';
+  data: Song[];
+  meta: {
+    requested: number;
+    returned: number;
+  };
+}
+
 export const albumApi = {
   getSongs(type: string, uid: number, options?: GetSongsParams) {
     const params: Record<string, any> = {
@@ -54,6 +90,57 @@ export const albumApi = {
       params,
       signal: options?.signal,
     })
+  },
+  getSongsV2(type: string, uid: number, options?: GetSongsV2Params) {
+    const params: Record<string, any> = {
+      type,
+      uid,
+    }
+
+    if (options?.limit) {
+      params.limit = options.limit
+    }
+
+    if (options?.cursor) {
+      params.cursor = options.cursor
+    }
+
+    if (options?.include_total !== undefined) {
+      params.include_total = options.include_total ? 1 : 0
+    }
+
+    if (options?.search && options.search.trim() !== '') {
+      params.search = options.search.trim()
+    }
+
+    if (options?.sort) {
+      params.sort = options.sort
+    }
+
+    if (options?.order) {
+      params.order = options.order
+    }
+
+    return apiClient.get<SongsV2Response>(`/v2/music/songs/`, {
+      params,
+      signal: options?.signal,
+    })
+  },
+  getSongIdsV2(type: string, uid: number, options?: { excludeAlac?: boolean; signal?: AbortSignal }) {
+    const params: Record<string, any> = {
+      type,
+      uid,
+    }
+    if (options?.excludeAlac) {
+      params.exclude_alac = 1
+    }
+    return apiClient.get<SongIdsV2Response>(`/v2/music/songs/ids/`, {
+      params,
+      signal: options?.signal,
+    })
+  },
+  getSongsByIdsV2(ids: number[], signal?: AbortSignal) {
+    return apiClient.post<SongsByIdsV2Response>(`/v2/music/songs/by-ids/`, { ids }, { signal })
   },
   setRecentMusic(payload: SetRecentMusicPayload) {
     const params = new URLSearchParams()

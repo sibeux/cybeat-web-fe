@@ -1,9 +1,9 @@
 <script setup lang="ts">
-  import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
+  import { ref, shallowRef, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import AppLayout from '@/core/app/layouts/AppLayout.vue'
   import { APP_NAME } from '@/core/app/config/app.config'
-  import { albumApi, type GetSongsParams } from '../api/album.api'
+  import { albumApi, type GetSongsV2Params } from '../api/album.api'
   import { playlistTracksApi } from '../api/playlist-tracks.api'
   import { pinApi, type PinnableType } from '../api/pin.api'
   import type { Song } from '../types/song.types'
@@ -60,11 +60,17 @@
   const playlistsAvailableForSong = computed(() => playlistOptions.value.filter((playlist) => !playlist.contains_song))
   let playlistNoticeTimer: ReturnType<typeof setTimeout> | null = null
 
-  const songs = ref<Song[]>([])
-  const unfilteredSongs = ref<Song[]>([])
+  const songs = shallowRef<Song[]>([])
+  const unfilteredSongs = shallowRef<Song[]>([])
   const totalSongs = ref(0)
   const isLoading = ref(true)
   const isSearching = ref(false)
+  const isLoadingMore = ref(false)
+  const hasMore = ref(false)
+  const nextCursor = ref<string | null>(null)
+  const loadMoreSentinelRef = ref<HTMLElement | null>(null)
+  const PAGE_SIZE = 50
+  let loadMoreObserver: IntersectionObserver | null = null
   const error = ref<string | null>(null)
   const isAlbumMenuOpen = ref(false)
   const isEditAlbumOpen = ref(false)
@@ -601,7 +607,7 @@
     return APP_NAME
   })
 
-  const loadSongs = async (isRefetch = false) => {
+  const loadSongs = async (isRefetch = false, append = false) => {
     const currentType = type.value
     const currentId = id.value
 
@@ -611,16 +617,22 @@
       return
     }
 
-    if (songsAbortController) {
+    if (append && (!hasMore.value || !nextCursor.value || isLoadingMore.value || isLoading.value || isSearching.value)) {
+      return
+    }
+
+    if (!append && songsAbortController) {
       songsAbortController.abort()
     }
     const currentController = new AbortController()
-    songsAbortController = currentController
+    if (!append) {
+      songsAbortController = currentController
+    }
 
     let isBackgroundRevalidate = false
 
     try {
-      if (currentType === 'playlist' && !isRefetch) {
+      if (currentType === 'playlist' && !isRefetch && !append) {
         const playlistResponse = await playlistApi.list()
         if (songsAbortController !== currentController || currentController.signal.aborted) return
         playlistMetadata.value = (playlistResponse.data.data || []).find((playlist) => playlist.id === currentId) || null
@@ -628,9 +640,11 @@
         stateAlbumName.value = playlistMetadata.value.title
       }
 
-      error.value = null
+      if (!append) {
+        error.value = null
+      }
 
-      if (!isRefetch && ['album', 'playlist', 'category'].includes(currentType)) {
+      if (!isRefetch && !append && ['album', 'playlist', 'category'].includes(currentType)) {
         void pinApi
           .status(currentType as PinnableType, currentId)
           .then((pinResponse) => {
@@ -643,12 +657,14 @@
           })
       }
 
-      if (currentType === 'album' && !isRefetch) {
+      if (currentType === 'album' && !isRefetch && !append) {
         const cached = albumSongsCache.getEntry(currentId)
         if (cached) {
           songs.value = [...cached.entry.songs]
           unfilteredSongs.value = [...cached.entry.songs]
           totalSongs.value = cached.entry.total
+          hasMore.value = false
+          nextCursor.value = null
           isLoading.value = false
           isSearching.value = false
           if (!cached.isStale) {
@@ -659,14 +675,21 @@
       }
 
       if (!isBackgroundRevalidate) {
-        if (isRefetch) {
+        if (append) {
+          isLoadingMore.value = true
+        } else if (isRefetch) {
           isSearching.value = true
         } else {
           isLoading.value = true
+          nextCursor.value = null
+          hasMore.value = false
         }
       }
 
-      const options: GetSongsParams = {
+      const options: GetSongsV2Params = {
+        limit: PAGE_SIZE,
+        cursor: append ? nextCursor.value : null,
+        include_total: !append,
         signal: currentController.signal,
       }
       if (isServerSearchAndSort.value) {
@@ -684,36 +707,72 @@
       }
 
       const requestedSearch = options.search || ''
-      const response = await albumApi.getSongs(currentType, currentId, options)
-      if (songsAbortController !== currentController || currentController.signal.aborted) return
+      const response = await albumApi.getSongsV2(currentType, currentId, options)
+      if (!append && (songsAbortController !== currentController || currentController.signal.aborted)) return
+      if (append && (type.value !== currentType || id.value !== currentId)) return
 
       const fetchedSongs = response.data.data || []
-      songs.value = fetchedSongs
+      const meta = response.data.meta
+
+      if (append) {
+        songs.value = [...songs.value, ...fetchedSongs]
+      } else {
+        songs.value = fetchedSongs
+      }
+
+      nextCursor.value = meta?.next_cursor ?? null
+      hasMore.value = Boolean(meta?.has_more)
+
       // Keep playback context independent from server-side search results.
       if (!requestedSearch && !searchQuery.value.trim()) {
-        unfilteredSongs.value = [...fetchedSongs]
+        unfilteredSongs.value = append ? [...unfilteredSongs.value, ...fetchedSongs] : [...fetchedSongs]
       }
-      // Simpan total lagu asli ketika tidak sedang melakukan pencarian
-      if (!searchQuery.value.trim() || totalSongs.value === 0) {
-        totalSongs.value = (response.data as any).total || fetchedSongs.length
+      // Simpan total lagu asli dari meta server
+      if (typeof meta?.total === 'number') {
+        totalSongs.value = meta.total
+      } else if (!append && (!searchQuery.value.trim() || totalSongs.value === 0)) {
+        totalSongs.value = fetchedSongs.length
       }
-      if (currentType === 'album') {
-        albumSongsCache.setEntry(currentId, fetchedSongs, totalSongs.value)
+      if (currentType === 'album' && !hasMore.value && !append) {
+        albumSongsCache.setEntry(currentId, songs.value, totalSongs.value)
       }
     } catch (err: any) {
       if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
         return
       }
-      if (!isBackgroundRevalidate && songsAbortController === currentController) {
+      if (!append && !isBackgroundRevalidate && songsAbortController === currentController) {
         error.value = err.response?.data?.message || err.message || 'Failed to load data'
       }
     } finally {
-      if (songsAbortController === currentController) {
+      if (append) {
+        isLoadingMore.value = false
+      } else if (songsAbortController === currentController) {
         isLoading.value = false
         isSearching.value = false
       }
     }
   }
+
+  const setupLoadMoreObserver = () => {
+    if (loadMoreObserver) {
+      loadMoreObserver.disconnect()
+      loadMoreObserver = null
+    }
+    if (!loadMoreSentinelRef.value || typeof IntersectionObserver === 'undefined') return
+    loadMoreObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadSongs(false, true)
+        }
+      },
+      { rootMargin: '320px 0px' },
+    )
+    loadMoreObserver.observe(loadMoreSentinelRef.value)
+  }
+
+  watch(loadMoreSentinelRef, () => {
+    setupLoadMoreObserver()
+  })
 
   onMounted(() => {
     scrollHandler = () => {
@@ -814,6 +873,9 @@
         lastSearchedQuery = ''
         searchQuery.value = ''
         unfilteredSongs.value = []
+        nextCursor.value = null
+        hasMore.value = false
+        isLoadingMore.value = false
         sortMode.value = 'default'
         sortDirection.value = 'asc'
         isSortDropdownOpen.value = false
@@ -840,6 +902,10 @@
     if (songsAbortController) {
       songsAbortController.abort()
       songsAbortController = null
+    }
+    if (loadMoreObserver) {
+      loadMoreObserver.disconnect()
+      loadMoreObserver = null
     }
     if (artistSearchTimer) clearTimeout(artistSearchTimer)
     artistSearchController?.abort()
@@ -1869,6 +1935,23 @@
               </tr>
             </tbody>
           </table>
+          <div
+            v-if="hasMore"
+            ref="loadMoreSentinelRef"
+            class="album-page__state"
+            style="padding: 1.25rem 0; min-height: auto;"
+            aria-live="polite"
+          >
+            <template v-if="isLoadingMore">Loading more songs...</template>
+            <button
+              v-else
+              type="button"
+              class="album-page__sort-btn"
+              @click="loadSongs(false, true)"
+            >
+              Load more songs
+            </button>
+          </div>
         </div>
       </div>
     </div>

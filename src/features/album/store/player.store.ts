@@ -29,6 +29,15 @@ export const usePlayerStore = defineStore('player', () => {
   const currentAlbum = ref<PlaybackAlbum | null>(null)
   const playlist = ref<Song[]>([])
   const shuffledPlaylist = ref<Song[]>([])
+  const queueIds = ref<number[]>([])
+  const shuffledQueueIds = ref<number[]>([])
+  const queueContextKey = ref<string | null>(null)
+  const songCache = new Map<number, Song>()
+  const PREFETCH_BATCH_SIZE = 25
+  const PREFETCH_THRESHOLD = 5
+  let queueIdsAbortController: AbortController | null = null
+  let prefetchAbortController: AbortController | null = null
+  let resolveRequestId = 0
   
   const repeatMode = ref<number>(0) // 0: None, 1: All, 2: One
   const isShuffle = ref<boolean>(false)
@@ -61,6 +70,138 @@ export const usePlayerStore = defineStore('player', () => {
   const dominantColor = ref<{ bg_color: string, text_color: string } | null>(null)
 
   const activePlaylist = computed(() => isShuffle.value ? shuffledPlaylist.value : playlist.value)
+  const isIdQueueActive = computed(() => queueIds.value.length > 0)
+  const activeQueueIds = computed(() => isShuffle.value ? shuffledQueueIds.value : queueIds.value)
+
+  const cacheSongs = (items: Song[]) => {
+    for (const item of items) {
+      if (item && item.id_music) {
+        songCache.set(item.id_music, item)
+      }
+    }
+  }
+
+  const getAlbumContextKey = (album: PlaybackAlbum | null) =>
+    album && album.type && album.id > 0 ? `${album.type}:${album.id}` : null
+
+  const supportsV2IdQueue = (album: PlaybackAlbum | null) =>
+    Boolean(album && ['category', 'playlist', 'album'].includes(album.type) && album.id > 0)
+
+  const collectUpcomingIds = (currentId: number, count: number): number[] => {
+    const list = activeQueueIds.value
+    if (list.length === 0) return []
+    const startIdx = list.indexOf(currentId)
+    if (startIdx === -1) return []
+
+    const upcoming: number[] = []
+    const maxSteps = Math.min(count, list.length - 1)
+    let i = startIdx
+    for (let step = 0; step < maxSteps; step++) {
+      i++
+      if (i >= list.length) {
+        if (repeatMode.value === 1 || repeatMode.value === 2) {
+          i = 0
+        } else {
+          break
+        }
+      }
+      if (i === startIdx) break
+      upcoming.push(list[i])
+    }
+    return upcoming
+  }
+
+  const prefetchUpcomingMetadata = async (currentId: number) => {
+    if (!isIdQueueActive.value) return
+    const windowIds = collectUpcomingIds(currentId, PREFETCH_BATCH_SIZE)
+    if (windowIds.length === 0) return
+
+    // Only prefetch if fewer than PREFETCH_THRESHOLD immediate tracks are cached
+    const nearWindow = windowIds.slice(0, PREFETCH_THRESHOLD)
+    const missingNear = nearWindow.some(id => !songCache.has(id))
+    const missingIds = windowIds.filter(id => !songCache.has(id))
+    if (missingIds.length === 0) return
+    if (!missingNear && missingIds.length < PREFETCH_BATCH_SIZE) return
+
+    prefetchAbortController?.abort()
+    const controller = new AbortController()
+    prefetchAbortController = controller
+
+    try {
+      const response = await albumApi.getSongsByIdsV2(missingIds.slice(0, PREFETCH_BATCH_SIZE), controller.signal)
+      if (prefetchAbortController !== controller || controller.signal.aborted) return
+      cacheSongs(response.data.data || [])
+    } catch (err: unknown) {
+      const e = err as { name?: string; code?: string }
+      if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
+      logger.warn('AudioPlayer', 'Failed to prefetch upcoming metadata', { err })
+    }
+  }
+
+  const fetchQueueIdsForAlbum = async (album: PlaybackAlbum, activeSong: Song) => {
+    const contextKey = getAlbumContextKey(album)
+    if (!contextKey || !supportsV2IdQueue(album)) return
+
+    queueIdsAbortController?.abort()
+    const controller = new AbortController()
+    queueIdsAbortController = controller
+    queueContextKey.value = contextKey
+
+    try {
+      const response = await albumApi.getSongIdsV2(album.type, album.id, {
+        excludeAlac: true,
+        signal: controller.signal,
+      })
+      if (queueIdsAbortController !== controller || controller.signal.aborted) return
+      if (queueContextKey.value !== contextKey) return
+
+      const ids = response.data.data || []
+      if (ids.length === 0) return
+
+      queueIds.value = ids
+      if (isShuffle.value) {
+        const others = ids.filter(id => id !== activeSong.id_music)
+        shuffledQueueIds.value = [activeSong.id_music, ...shuffleArray(others)]
+      }
+      if (currentSong.value) {
+        void prefetchUpcomingMetadata(currentSong.value.id_music)
+      }
+    } catch (err: unknown) {
+      const e = err as { name?: string; code?: string }
+      if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
+      logger.warn('AudioPlayer', `Failed to load v2 song IDs for ${contextKey}`, { err })
+    }
+  }
+
+  const resolveAndPlayById = async (targetId: number) => {
+    const cached = songCache.get(targetId)
+    if (cached && !isUnsupportedCodec(cached)) {
+      playSong(cached)
+      return
+    }
+
+    const requestId = ++resolveRequestId
+    const upcoming = collectUpcomingIds(targetId, PREFETCH_BATCH_SIZE - 1).filter(id => !songCache.has(id))
+    const idsToFetch = [targetId, ...upcoming].slice(0, PREFETCH_BATCH_SIZE)
+
+    isLoadingStream.value = true
+    try {
+      const response = await albumApi.getSongsByIdsV2(idsToFetch)
+      if (requestId !== resolveRequestId) return
+      const fetched = response.data.data || []
+      cacheSongs(fetched)
+      const target = songCache.get(targetId)
+      if (target) {
+        playSong(target)
+      } else {
+        isLoadingStream.value = false
+      }
+    } catch (err) {
+      if (requestId !== resolveRequestId) return
+      isLoadingStream.value = false
+      logger.error('AudioPlayer', `Failed to resolve song metadata for ID ${targetId}`, err)
+    }
+  }
 
   // === Native Audio Event Listeners ===
   audio.addEventListener('timeupdate', () => {
@@ -175,7 +316,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // === Methods ===
-  const shuffleArray = (array: Song[]) => {
+  const shuffleArray = <T>(array: T[]): T[] => {
     const arr = [...array]
     for (let i = arr.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -311,8 +452,24 @@ export const usePlayerStore = defineStore('player', () => {
     })
     const previousSongId = currentSong.value?.id_music
     currentSong.value = song
+    cacheSongs([song, ...contextPlaylist])
     
-    if (album) currentAlbum.value = album
+    const nextContextKey = getAlbumContextKey(album)
+    if (album) {
+      if (nextContextKey !== queueContextKey.value) {
+        queueIdsAbortController?.abort()
+        queueIdsAbortController = null
+        prefetchAbortController?.abort()
+        prefetchAbortController = null
+        queueIds.value = []
+        shuffledQueueIds.value = []
+        queueContextKey.value = nextContextKey
+        if (supportsV2IdQueue(album)) {
+          void fetchQueueIdsForAlbum(album, song)
+        }
+      }
+      currentAlbum.value = album
+    }
     
     if (contextPlaylist.length > 0) {
       playlist.value = contextPlaylist
@@ -323,6 +480,10 @@ export const usePlayerStore = defineStore('player', () => {
     } else if (isShuffle.value && shuffledPlaylist.value.length === 0) {
       const others = playlist.value.filter(s => s.id_music !== song.id_music)
       shuffledPlaylist.value = [song, ...shuffleArray(others)]
+    }
+
+    if (isIdQueueActive.value) {
+      void prefetchUpcomingMetadata(song.id_music)
     }
     
     if (song.id_music !== previousSongId || !audio.src) {
@@ -376,7 +537,30 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   const playNext = (autoTriggered = false) => {
-    if (!currentSong.value || activePlaylist.value.length === 0) return
+    if (!currentSong.value) return
+
+    if (isIdQueueActive.value) {
+      const list = activeQueueIds.value
+      const idx = list.indexOf(currentSong.value.id_music)
+      if (idx !== -1) {
+        let nextIdx = idx + 1
+        if (nextIdx >= list.length) {
+          if (repeatMode.value === 1 || repeatMode.value === 2) {
+            nextIdx = 0
+          } else {
+            if (autoTriggered) {
+              isPlaying.value = false
+              isLoadingStream.value = false
+            }
+            return
+          }
+        }
+        void resolveAndPlayById(list[nextIdx])
+        return
+      }
+    }
+
+    if (activePlaylist.value.length === 0) return
     const currentList = activePlaylist.value
     const idx = currentList.findIndex(s => s.id_music === currentSong.value?.id_music)
     
@@ -415,7 +599,26 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   const playPrev = () => {
-    if (!currentSong.value || activePlaylist.value.length === 0) return
+    if (!currentSong.value) return
+
+    if (isIdQueueActive.value) {
+      const list = activeQueueIds.value
+      const idx = list.indexOf(currentSong.value.id_music)
+      if (idx !== -1) {
+        let prevIdx = idx - 1
+        if (prevIdx < 0) {
+          if (repeatMode.value === 1 || repeatMode.value === 2) {
+            prevIdx = list.length - 1
+          } else {
+            return
+          }
+        }
+        void resolveAndPlayById(list[prevIdx])
+        return
+      }
+    }
+
+    if (activePlaylist.value.length === 0) return
     const currentList = activePlaylist.value
     const idx = currentList.findIndex(s => s.id_music === currentSong.value?.id_music)
     
@@ -453,6 +656,11 @@ export const usePlayerStore = defineStore('player', () => {
   const toggleShuffle = () => {
     isShuffle.value = !isShuffle.value
     if (isShuffle.value && currentSong.value) {
+      if (isIdQueueActive.value) {
+        const others = queueIds.value.filter(id => id !== currentSong.value?.id_music)
+        shuffledQueueIds.value = [currentSong.value.id_music, ...shuffleArray(others)]
+        void prefetchUpcomingMetadata(currentSong.value.id_music)
+      }
       const others = playlist.value.filter(s => s.id_music !== currentSong.value?.id_music)
       shuffledPlaylist.value = [currentSong.value, ...shuffleArray(others)]
     }
@@ -467,6 +675,14 @@ export const usePlayerStore = defineStore('player', () => {
       currentAbortController.abort()
       currentAbortController = null
     }
+    if (queueIdsAbortController) {
+      queueIdsAbortController.abort()
+      queueIdsAbortController = null
+    }
+    if (prefetchAbortController) {
+      prefetchAbortController.abort()
+      prefetchAbortController = null
+    }
     if (currentBlobUrl) {
       URL.revokeObjectURL(currentBlobUrl)
       currentBlobUrl = null
@@ -477,6 +693,10 @@ export const usePlayerStore = defineStore('player', () => {
     currentAlbum.value = null
     playlist.value = []
     shuffledPlaylist.value = []
+    queueIds.value = []
+    shuffledQueueIds.value = []
+    queueContextKey.value = null
+    songCache.clear()
     isShuffle.value = false
     repeatMode.value = 0
     currentTime.value = 0
