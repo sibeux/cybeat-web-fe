@@ -38,7 +38,6 @@
   const addingToPlaylistId = ref<number | null>(null)
   const removingFromPlaylistId = ref<number | null>(null)
   const isPlaylistPickerBusy = computed(() => addingToPlaylistId.value !== null || removingFromPlaylistId.value !== null)
-  const removingSongId = ref<number | null>(null)
   const isBulkSelectMode = ref(false)
   const selectedSongIds = ref<number[]>([])
   const isSongDeleteConfirmOpen = ref(false)
@@ -433,61 +432,67 @@
     if (isBulkPlaylistPicker.value) {
       const songIds = [...bulkPlaylistSongIds.value]
       if (songIds.length === 0) return
-      addingToPlaylistId.value = playlist.id
       playlistPickerError.value = ''
+      isPlaylistPickerOpen.value = false
+      bulkPlaylistSongIds.value = []
+      isBulkSelectMode.value = false
+      selectedSongIds.value = []
+      showPlaylistNotice(`Added ${songIds.length} songs to ${playlist.title}.`)
       try {
-        const response = await playlistTracksApi.addMany(playlist.id, songIds)
-        isPlaylistPickerOpen.value = false
-        bulkPlaylistSongIds.value = []
-        isBulkSelectMode.value = false
-        selectedSongIds.value = []
-        showPlaylistNotice(response.data.message || `Added ${songIds.length} songs to ${playlist.title}.`)
+        await playlistTracksApi.addMany(playlist.id, songIds)
       } catch (requestError: any) {
-        playlistPickerError.value = requestError.response?.data?.message || 'Could not add the selected songs.'
-      } finally {
-        addingToPlaylistId.value = null
+        showPlaylistNotice(requestError.response?.data?.message || 'Could not add the selected songs.', true)
       }
       return
     }
 
     const song = selectedSongForPlaylist.value
     if (!song) return
-    addingToPlaylistId.value = playlist.id
     playlistPickerError.value = ''
+    isPlaylistPickerOpen.value = false
+    selectedSongForPlaylist.value = null
+    if (isBulkSelectMode.value) {
+      isBulkSelectMode.value = false
+      selectedSongIds.value = []
+    }
+    showPlaylistNotice(`Added to ${playlist.title}.`)
     try {
-      const response = await playlistTracksApi.add(playlist.id, song.id_music)
-      isPlaylistPickerOpen.value = false
-      selectedSongForPlaylist.value = null
-      if (isBulkSelectMode.value) {
-        isBulkSelectMode.value = false
-        selectedSongIds.value = []
-      }
-      showPlaylistNotice(response.data.message || `Added to ${playlist.title}.`)
+      await playlistTracksApi.add(playlist.id, song.id_music)
     } catch (requestError: any) {
-      playlistPickerError.value = requestError.response?.data?.message || 'Could not add this song.'
-    } finally {
-      addingToPlaylistId.value = null
+      showPlaylistNotice(requestError.response?.data?.message || 'Could not add this song.', true)
     }
   }
 
   const removeSongFromPlaylistPicker = async (playlist: PlaylistOption) => {
     const song = selectedSongForPlaylist.value
     if (!song || isPlaylistPickerBusy.value) return
-    removingFromPlaylistId.value = playlist.id
     playlistPickerError.value = ''
+    const previousOptions = playlistOptions.value
+    const isViewingTargetPlaylist = type.value === 'playlist' && Number(id.value) === Number(playlist.id)
+    const previousSongs = songs.value
+    const previousUnfiltered = unfilteredSongs.value
+    const previousTotal = totalSongs.value
+
+    playlistOptions.value = playlistOptions.value.map((item) =>
+      item.id === playlist.id ? { ...item, contains_song: false } : item,
+    )
+    if (isViewingTargetPlaylist) {
+      songs.value = songs.value.filter((item) => item.id_music !== song.id_music)
+      unfilteredSongs.value = unfilteredSongs.value.filter((item) => item.id_music !== song.id_music)
+      totalSongs.value = Math.max(0, totalSongs.value - 1)
+    }
+    showPlaylistNotice(`Removed from ${playlist.title}.`)
+
     try {
-      const response = await playlistTracksApi.remove(playlist.id, song.id_music)
-      playlistOptions.value = playlistOptions.value.map((item) =>
-        item.id === playlist.id ? { ...item, contains_song: false } : item,
-      )
-      if (type.value === 'playlist' && Number(id.value) === Number(playlist.id)) {
-        await loadSongs(true)
-      }
-      showPlaylistNotice(response.data.message || `Removed from ${playlist.title}.`)
+      await playlistTracksApi.remove(playlist.id, song.id_music)
     } catch (requestError: any) {
-      playlistPickerError.value = requestError.response?.data?.message || 'Could not remove this song.'
-    } finally {
-      removingFromPlaylistId.value = null
+      playlistOptions.value = previousOptions
+      if (isViewingTargetPlaylist) {
+        songs.value = previousSongs
+        unfilteredSongs.value = previousUnfiltered
+        totalSongs.value = previousTotal
+      }
+      showPlaylistNotice(requestError.response?.data?.message || 'Could not remove this song.', true)
     }
   }
 
@@ -525,21 +530,32 @@
   }
 
   const confirmSongDeletion = async () => {
-    if (pendingSongDeleteIds.value.length === 0 || isDeletingSongs.value) return
-    isDeletingSongs.value = true
-    removingSongId.value = pendingSongDeleteIds.value.length === 1 ? pendingSongDeleteIds.value[0] : null
+    const targetIds = [...pendingSongDeleteIds.value]
+    if (targetIds.length === 0 || isDeletingSongs.value) return
+    const targetSet = new Set(targetIds)
+    const playlistId = id.value
+    const previousSongs = songs.value
+    const previousUnfiltered = unfilteredSongs.value
+    const previousTotal = totalSongs.value
+    const previousSelected = selectedSongIds.value
+
+    songs.value = songs.value.filter((song) => !targetSet.has(song.id_music))
+    unfilteredSongs.value = unfilteredSongs.value.filter((song) => !targetSet.has(song.id_music))
+    totalSongs.value = Math.max(0, totalSongs.value - targetIds.length)
+    selectedSongIds.value = selectedSongIds.value.filter((songId) => !targetSet.has(songId))
+    isSongDeleteConfirmOpen.value = false
+    pendingSongDeleteIds.value = []
+    songDeleteError.value = ''
+    showPlaylistNotice(targetIds.length > 1 ? `Removed ${targetIds.length} songs from this playlist.` : 'Song removed from this playlist.')
+
     try {
-      const response = await playlistTracksApi.removeMany(id.value, pendingSongDeleteIds.value)
-      await loadSongs(true)
-      selectedSongIds.value = selectedSongIds.value.filter((songId) => !pendingSongDeleteIds.value.includes(songId))
-      showPlaylistNotice(response.data.message || 'Songs removed from this playlist.')
-      isSongDeleteConfirmOpen.value = false
-      pendingSongDeleteIds.value = []
+      await playlistTracksApi.removeMany(playlistId, targetIds)
     } catch (requestError: any) {
-      songDeleteError.value = requestError.response?.data?.message || 'Could not remove the selected songs.'
-    } finally {
-      isDeletingSongs.value = false
-      removingSongId.value = null
+      songs.value = previousSongs
+      unfilteredSongs.value = previousUnfiltered
+      totalSongs.value = previousTotal
+      selectedSongIds.value = previousSelected
+      showPlaylistNotice(requestError.response?.data?.message || 'Could not remove the selected songs.', true)
     }
   }
 
@@ -1076,21 +1092,26 @@
 
   const savePlaylist = async () => {
     if (!playlistMetadata.value || isSavingPlaylist.value || !playlistForm.value.name.trim()) return
-    isSavingPlaylist.value = true
+    const previousMetadata = playlistMetadata.value
+    const previousName = stateAlbumName.value
+    const previousCover = editedAlbumCover.value
+    const title = playlistForm.value.name.trim()
+    const cover = playlistForm.value.cover.trim()
+
+    playlistMetadata.value = { ...playlistMetadata.value, title, cover }
+    stateAlbumName.value = title
+    editedAlbumCover.value = cover
     playlistEditError.value = ''
+    closePlaylistEditor()
+    showPlaylistNotice('Playlist updated.')
+
     try {
-      const title = playlistForm.value.name.trim()
-      const cover = playlistForm.value.cover.trim()
-      await playlistApi.update(playlistMetadata.value.id, title, cover)
-      playlistMetadata.value = { ...playlistMetadata.value, title, cover }
-      stateAlbumName.value = title
-      editedAlbumCover.value = cover
-      closePlaylistEditor()
-      showPlaylistNotice('Playlist updated.')
+      await playlistApi.update(previousMetadata.id, title, cover)
     } catch (requestError: any) {
-      playlistEditError.value = requestError.response?.data?.message || 'Could not save playlist changes.'
-    } finally {
-      isSavingPlaylist.value = false
+      playlistMetadata.value = previousMetadata
+      stateAlbumName.value = previousName
+      editedAlbumCover.value = previousCover
+      showPlaylistNotice(requestError.response?.data?.message || 'Could not save playlist changes.', true)
     }
   }
 

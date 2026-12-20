@@ -161,19 +161,24 @@ export const useDashboardStore = defineStore('dashboard', () => {
       snackbar.show(libraryError.value, 'error')
       return
     }
-    libraryBusyId.value = Number(item.id)
+    const targetId = Number(item.id)
+    libraryBusyId.value = targetId
     libraryError.value = null
     const identity = authStore.user?.id
-    const saved = isInLibrary(item.id)
+    const saved = isInLibrary(targetId)
+    const previousLibrary = libraryAlbums.value
+    if (saved) {
+      libraryAlbums.value = libraryAlbums.value.filter((album) => Number(album.id) !== targetId)
+    } else {
+      libraryAlbums.value = [...libraryAlbums.value, { ...item, created_at: new Date().toISOString() }]
+    }
+    snackbar.show(saved ? 'Removed from library' : 'Added to library')
     try {
-      if (saved) await libraryApi.remove(Number(item.id))
-      else await libraryApi.add(Number(item.id))
-      if (!authStore.isAuthenticated || authStore.user?.id !== identity) return
-      if (saved) libraryAlbums.value = libraryAlbums.value.filter((album) => Number(album.id) !== Number(item.id))
-      else libraryAlbums.value = [...libraryAlbums.value, { ...item, created_at: new Date().toISOString() }]
-      snackbar.show(saved ? 'Removed from library' : 'Added to library')
+      if (saved) await libraryApi.remove(targetId)
+      else await libraryApi.add(targetId)
     } catch {
       if (!authStore.isAuthenticated || authStore.user?.id !== identity) return
+      libraryAlbums.value = previousLibrary
       libraryError.value = 'Could not update library. Please try again.'
       snackbar.show(libraryError.value, 'error')
     } finally { libraryBusyId.value = null }

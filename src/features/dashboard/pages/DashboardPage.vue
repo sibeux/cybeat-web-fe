@@ -290,18 +290,52 @@
       playlistError.value = 'Playlist name is required.'
       return
     }
-    const isEditing = Boolean(editingPlaylistId.value)
-    playlistSaving.value = true
+    const targetId = editingPlaylistId.value
     playlistError.value = ''
-    try {
-      if (editingPlaylistId.value) {
-        await playlistApi.update(editingPlaylistId.value, title)
-      } else {
-        await playlistApi.create(title)
-      }
-      await dashboardStore.fetchSidebarData()
+
+    if (targetId) {
+      // Optimistic rename without refetching the whole sidebar
+      const previousPlaylists = playlists.value
+      playlists.value = playlists.value.map((playlist) =>
+        playlist.id === targetId ? { ...playlist, title } : playlist,
+      )
       playlistDialogOpen.value = false
-      snackbar.show(isEditing ? 'Playlist updated.' : 'Playlist created.')
+      snackbar.show('Playlist updated.')
+      try {
+        await playlistApi.update(targetId, title)
+      } catch (error: any) {
+        playlists.value = previousPlaylists
+        snackbar.show(error?.response?.data?.message || 'Could not update playlist. Please try again.', 'error')
+      }
+      return
+    }
+
+    // Create waits for server-generated ID, then appends directly without refetching sidebar
+    playlistSaving.value = true
+    try {
+      const response = await playlistApi.create(title)
+      const created = response.data.data
+      if (created?.id) {
+        const now = new Date().toISOString()
+        playlists.value = [
+          {
+            id: created.id,
+            title: created.title || title,
+            cover: null,
+            bg_color: null,
+            author: authStore.user?.name || '',
+            type: 'playlist',
+            created_at: now,
+            pin_at: null,
+            played_at: null,
+          },
+          ...playlists.value,
+        ]
+      } else {
+        await dashboardStore.fetchSidebarData()
+      }
+      playlistDialogOpen.value = false
+      snackbar.show('Playlist created.')
     } catch (error: any) {
       playlistError.value = error?.response?.data?.message || 'Could not save playlist. Please try again.'
     } finally {
@@ -325,17 +359,18 @@
   }
 
   const confirmDeletePlaylist = async () => {
-    if (!deletePlaylistTarget.value) return
-    playlistDeleting.value = true
+    const target = deletePlaylistTarget.value
+    if (!target || playlistDeleting.value) return
+    const previousPlaylists = playlists.value
+    playlists.value = playlists.value.filter((playlist) => playlist.id !== target.id)
+    deletePlaylistTarget.value = null
+    deletePlaylistError.value = ''
+    snackbar.show('Playlist deleted.')
     try {
-      await playlistApi.delete(deletePlaylistTarget.value.id)
-      playlists.value = playlists.value.filter((playlist) => playlist.id !== deletePlaylistTarget.value?.id)
-      deletePlaylistTarget.value = null
-      snackbar.show('Playlist deleted.')
+      await playlistApi.delete(target.id)
     } catch (error: any) {
-      deletePlaylistError.value = error?.response?.data?.message || 'Could not delete playlist. Please try again.'
-    } finally {
-      playlistDeleting.value = false
+      playlists.value = previousPlaylists
+      snackbar.show(error?.response?.data?.message || 'Could not delete playlist. Please try again.', 'error')
     }
   }
 
