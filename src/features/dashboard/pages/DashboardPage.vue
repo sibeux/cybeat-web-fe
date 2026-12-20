@@ -220,14 +220,22 @@
 
   const openAlbumMenu = (event: MouseEvent, item: any) => {
     event.preventDefault()
-    const menuWidth = 180
-    const menuHeight = 52
+    const menuWidth = 196
+    const menuHeight = item.type === 'album' ? 96 : 52
     albumContextMenu.value = {
       item,
       x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
       y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
     }
     playlistContextMenu.value = null
+  }
+
+  const openLibraryItemMenu = (event: MouseEvent, item: any) => {
+    if (item.type === 'playlist') {
+      openPlaylistMenu(event, item)
+      return
+    }
+    openAlbumMenu(event, item)
   }
 
   const handlePlaylistMenuOutsideClick = (event: MouseEvent) => {
@@ -240,7 +248,16 @@
   }
 
   const handlePlaylistMenuKeydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') playlistContextMenu.value = null
+    if (event.key === 'Escape') {
+      playlistContextMenu.value = null
+      albumContextMenu.value = null
+    }
+  }
+
+  const togglePinFromMenu = async () => {
+    const item = albumContextMenu.value?.item
+    albumContextMenu.value = null
+    if (item) await toggleSidebarPin(item)
   }
 
   const renamePlaylistFromMenu = () => {
@@ -381,7 +398,7 @@
               class="dashboard__sidebar-item"
               :class="{ 'dashboard__sidebar-item--playing': isPlayingAlbum(item) }"
               @click="goToAlbum(item)"
-              @contextmenu.prevent.stop="item.type === 'album' && openAlbumMenu($event, item)"
+              @contextmenu.prevent.stop="openLibraryItemMenu($event, item)"
             >
               <div
                 class="dashboard__sidebar-cover"
@@ -725,7 +742,32 @@
       @click.stop
       @contextmenu.prevent
     >
-      <button type="button" role="menuitem" class="dashboard__pin-context-action" :class="{ 'dashboard__pin-context-action--active': libraryStore.isInLibrary(albumContextMenu.item.id) }" :disabled="libraryStore.libraryBusyId !== null || isLoading" @click="toggleAlbumLibraryFromMenu">
+      <button
+        v-if="albumContextMenu.item.type === 'category' || albumContextMenu.item.type === 'album'"
+        type="button"
+        role="menuitem"
+        class="dashboard__pin-context-action"
+        :class="{ 'dashboard__pin-context-action--active': Boolean(albumContextMenu.item.pin_at) }"
+        :disabled="Boolean(sidebarPinBusyIds[getSidebarPinKey(albumContextMenu.item)]) || !authStore.isAuthenticated"
+        @click="togglePinFromMenu"
+      >
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l.8.8.8-.8v-6H18v-2l-2-2z" /></svg>
+        {{ albumContextMenu.item.pin_at ? 'Unpin' : 'Pin to top' }}
+      </button>
+      <div
+        v-if="albumContextMenu.item.type === 'album'"
+        class="dashboard__playlist-context-divider"
+        role="separator"
+      ></div>
+      <button
+        v-if="albumContextMenu.item.type === 'album'"
+        type="button"
+        role="menuitem"
+        class="dashboard__pin-context-action"
+        :class="{ 'dashboard__pin-context-action--active': libraryStore.isInLibrary(albumContextMenu.item.id) }"
+        :disabled="libraryStore.libraryBusyId !== null || isLoading"
+        @click="toggleAlbumLibraryFromMenu"
+      >
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 3h3v18H4V3zm5 0h3v18H9V3zm5 2 3-1 6 16-3 1-6-16z" /></svg>
         {{ libraryStore.isInLibrary(albumContextMenu.item.id) ? 'Remove from library' : 'Add to library' }}
       </button>

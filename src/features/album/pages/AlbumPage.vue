@@ -371,7 +371,7 @@
     }
 
     await nextTick()
-    if (songOptionsMenu.value?.song !== song || !songOptionsMenuRef.value) return
+    if (songOptionsMenu.value?.song.id_music !== song.id_music || !songOptionsMenuRef.value) return
 
     const menuBounds = songOptionsMenuRef.value.getBoundingClientRect()
     const edge = 8
