@@ -17,6 +17,7 @@ const { currentSong, isPlaying, dominantColor } = storeToRefs(playerStore)
 const { isOpen, isLoading, isSaving, error, currentLyrics, parsedLyrics } = storeToRefs(lyricsStore)
 
 const isAdmin = computed(() => authStore.user?.role === 'admin')
+const isExpanded = ref(false)
 
 // High-precision playback clock driven by requestAnimationFrame (60fps)
 const exactTime = ref(0)
@@ -120,15 +121,16 @@ watch(
 
 let previousBodyOverflow: string | null = null
 
-const lockBodyScroll = () => {
-  if (previousBodyOverflow === null) {
-    previousBodyOverflow = document.body.style.overflow
-  }
-  document.body.style.overflow = 'hidden'
-}
+const shouldLockBodyScroll = () =>
+  isOpen.value && (isExpanded.value || window.innerWidth <= 768)
 
-const unlockBodyScroll = () => {
-  if (previousBodyOverflow !== null) {
+const updateBodyScrollLock = () => {
+  if (shouldLockBodyScroll()) {
+    if (previousBodyOverflow === null) {
+      previousBodyOverflow = document.body.style.overflow
+    }
+    document.body.style.overflow = 'hidden'
+  } else if (previousBodyOverflow !== null) {
     document.body.style.overflow = previousBodyOverflow
     previousBodyOverflow = null
   }
@@ -136,13 +138,21 @@ const unlockBodyScroll = () => {
 
 watch(isOpen, (opened) => {
   if (opened) {
-    lockBodyScroll()
+    updateBodyScrollLock()
     syncClock()
     void nextTick(() => scrollToActiveLine('instant'))
   } else {
-    unlockBodyScroll()
+    isExpanded.value = false
+    updateBodyScrollLock()
     stopRaf()
     isEditing.value = false
+  }
+})
+
+watch(isExpanded, () => {
+  updateBodyScrollLock()
+  if (isOpen.value) {
+    void nextTick(() => scrollToActiveLine('smooth'))
   }
 })
 
@@ -261,6 +271,8 @@ const handleKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape' && isOpen.value) {
     if (isEditing.value) {
       closeEditor()
+    } else if (isExpanded.value) {
+      isExpanded.value = false
     } else {
       lyricsStore.close()
     }
@@ -269,19 +281,31 @@ const handleKeydown = (e: KeyboardEvent) => {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('resize', updateBodyScrollLock)
 })
 
 onUnmounted(() => {
-  unlockBodyScroll()
+  if (previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow
+    previousBodyOverflow = null
+  }
   stopRaf()
   if (userScrollTimeout) clearTimeout(userScrollTimeout)
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('resize', updateBodyScrollLock)
 })
 </script>
 
 <template>
-  <Transition name="lyrics-fade">
-    <div v-if="isOpen && currentSong" class="lyrics-overlay" :style="overlayStyle" role="dialog" aria-label="Lyrics">
+  <Transition name="lyrics-slide">
+    <aside
+      v-if="isOpen && currentSong"
+      class="lyrics-overlay"
+      :class="{ 'lyrics-overlay--expanded': isExpanded }"
+      :style="overlayStyle"
+      role="dialog"
+      aria-label="Lyrics"
+    >
       <div class="lyrics-overlay__backdrop"></div>
 
       <!-- Top Header -->
@@ -311,7 +335,7 @@ onUnmounted(() => {
             class="lyrics-action-btn"
             @click="openEditor"
           >
-            Edit Lyrics
+            Edit
           </button>
           <button
             v-else-if="isAdmin && isEditing"
@@ -319,16 +343,38 @@ onUnmounted(() => {
             class="lyrics-action-btn"
             @click="closeEditor"
           >
-            Back to View
+            View
           </button>
           <button
             type="button"
-            class="lyrics-close-btn"
+            class="lyrics-icon-btn lyrics-expand-btn"
+            :aria-label="isExpanded ? 'Dock to right panel' : 'Expand fullscreen'"
+            :title="isExpanded ? 'Dock to right panel' : 'Expand fullscreen'"
+            @click="isExpanded = !isExpanded"
+          >
+            <svg v-if="!isExpanded" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 14 10 14 10 20"></polyline>
+              <polyline points="20 10 14 10 14 4"></polyline>
+              <line x1="14" y1="10" x2="21" y2="3"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="lyrics-icon-btn"
             aria-label="Close Lyrics"
+            title="Close Lyrics"
             @click="lyricsStore.close()"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="6 9 12 15 18 9"></polyline>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
           </button>
         </div>
@@ -507,7 +553,7 @@ onUnmounted(() => {
           </p>
         </div>
       </main>
-    </div>
+    </aside>
   </Transition>
 </template>
 
