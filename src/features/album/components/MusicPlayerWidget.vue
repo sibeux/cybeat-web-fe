@@ -2,9 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { usePlayerStore } from '../store/player.store'
+import { useLyricsStore } from '@/features/lyrics/store/lyrics.store'
 import ArtistLinks from '@/features/artist/components/ArtistLinks.vue'
 
 const playerStore = usePlayerStore()
+const lyricsStore = useLyricsStore()
 const { 
   currentSong: song, 
   currentAlbum,
@@ -210,6 +212,20 @@ const handleCoverError = (e: Event) => {
     </div>
 
     <div class="player-widget__extra">
+      <button
+        class="player-btn player-btn--small"
+        :class="{ 'is-active-shuffle': lyricsStore.isOpen }"
+        aria-label="Toggle Lyrics"
+        title="Lyrics"
+        @click="lyricsStore.toggle()"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="23"></line>
+          <line x1="8" y1="23" x2="16" y2="23"></line>
+        </svg>
+      </button>
       <svg class="player-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
         <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>

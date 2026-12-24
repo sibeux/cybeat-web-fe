@@ -531,6 +531,8 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  const getExactTime = () => (audio.src ? audio.currentTime : currentTime.value)
+
   const changeVolume = (vol: number) => {
     audio.volume = vol
     volume.value = vol
@@ -739,6 +741,7 @@ export const usePlayerStore = defineStore('player', () => {
     playSong,
     togglePlayback,
     seek,
+    getExactTime,
     changeVolume,
     playNext,
     playPrev,

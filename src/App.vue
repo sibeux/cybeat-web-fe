@@ -7,6 +7,7 @@
   import { decodeJwtPayload, isTokenExpired } from '@/features/auth/utils/jwt'
   import LoadingSpinner from '@/core/shared/components/LoadingSpinner.vue'
   import MusicPlayerWidget from '@/features/album/components/MusicPlayerWidget.vue'
+  import LyricsOverlay from '@/features/lyrics/components/LyricsOverlay.vue'
   import AppSnackbar from '@/core/shared/components/AppSnackbar.vue'
 
   const router = useRouter()
@@ -110,6 +111,7 @@
   <!-- Once session is restored, hand off to the router -->
   <template v-else>
     <RouterView />
+    <LyricsOverlay />
     <MusicPlayerWidget />
     <AppSnackbar />
   </template>
