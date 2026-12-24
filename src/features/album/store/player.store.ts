@@ -64,8 +64,18 @@ export const usePlayerStore = defineStore('player', () => {
     document.cookie = `${name}=${value};${expires};path=/`
   }
   
-  const volume = ref(getCookie('cybeat_volume') !== null ? Number(getCookie('cybeat_volume')) : 1)
-  audio.volume = volume.value
+  // Perceptual (cubic) volume curve: human hearing is logarithmic, so linear audio.volume
+  // sounds way too loud at 1%-10%. Cubic taper gives ultra-fine whisper-quiet control.
+  const clampVolume = (vol: number) => Math.min(1, Math.max(0, Number.isFinite(vol) ? vol : 1))
+  const toPerceptualVolume = (vol: number) => {
+    const v = clampVolume(vol)
+    return v <= 0 ? 0 : Math.pow(v, 3)
+  }
+
+  const initialVolume = getCookie('cybeat_volume') !== null ? clampVolume(Number(getCookie('cybeat_volume'))) : 1
+  const volume = ref(initialVolume)
+  const lastNonZeroVolume = ref(initialVolume > 0 ? initialVolume : 0.5)
+  audio.volume = toPerceptualVolume(volume.value)
 
   const codecData = ref<{ bits_per_raw_sample: string, sample_rate: string, bit_rate: string, codec_name: string, music_quality: string } | null>(null)
   const dominantColor = ref<{ bg_color: string, text_color: string } | null>(null)
@@ -401,7 +411,7 @@ export const usePlayerStore = defineStore('player', () => {
 
       if (directUrl) {
         audio.src = directUrl
-        audio.volume = volume.value
+        audio.volume = toPerceptualVolume(volume.value)
         setupMediaSession(song)
         
         audio.play()
@@ -534,9 +544,21 @@ export const usePlayerStore = defineStore('player', () => {
   const getExactTime = () => (audio.src ? audio.currentTime : currentTime.value)
 
   const changeVolume = (vol: number) => {
-    audio.volume = vol
-    volume.value = vol
-    setCookie('cybeat_volume', vol.toString())
+    const clamped = clampVolume(vol)
+    audio.volume = toPerceptualVolume(clamped)
+    volume.value = clamped
+    if (clamped > 0) {
+      lastNonZeroVolume.value = clamped
+    }
+    setCookie('cybeat_volume', clamped.toString())
+  }
+
+  const toggleMute = () => {
+    if (volume.value > 0) {
+      changeVolume(0)
+    } else {
+      changeVolume(lastNonZeroVolume.value || 0.5)
+    }
   }
 
   const playNext = (autoTriggered = false) => {
@@ -743,6 +765,7 @@ export const usePlayerStore = defineStore('player', () => {
     seek,
     getExactTime,
     changeVolume,
+    toggleMute,
     playNext,
     playPrev,
     toggleShuffle,
