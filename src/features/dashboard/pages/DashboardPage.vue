@@ -17,6 +17,7 @@
   import RecentAlbumsSection from '../components/RecentAlbumsSection.vue'
   import ExploreCategoryPage from './ExploreCategoryPage.vue'
   import AllAlbumsPage from './AllAlbumsPage.vue'
+  import ArtistPage from '@/features/artist/pages/ArtistPage.vue'
   import { vSidebarFade } from '../components/sidebarFade'
   import { vSidebarWheel } from '../components/sidebarWheel'
   import SidebarSkeleton from '../components/SidebarSkeleton.vue'
@@ -108,7 +109,7 @@
   }
 
   useTitle(() => {
-    if (route.name === 'all-albums' || selectedExploreCategory.value !== null) {
+    if (route.name === 'all-albums' || route.name === 'artist' || selectedExploreCategory.value !== null) {
       return null
     }
     return currentSong.value ? `${currentSong.value.title} • ${currentSong.value.artist}` : APP_NAME
@@ -646,6 +647,11 @@
       <AllAlbumsPage
         v-if="route.name === 'all-albums'"
         :key="`all-albums:${authStore.isAuthenticated}`"
+        embedded
+      />
+      <ArtistPage
+        v-else-if="route.name === 'artist'"
+        :key="`artist:${route.params.id}:${authStore.isAuthenticated}`"
         embedded
       />
       <ExploreCategoryPage

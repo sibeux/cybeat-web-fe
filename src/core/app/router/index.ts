@@ -66,7 +66,7 @@ const router = createRouter({
     {
       path: '/artist/:id',
       name: 'artist',
-      component: () => import('@/features/artist/pages/ArtistPage.vue'),
+      component: DashboardPage,
     },
 
     {
