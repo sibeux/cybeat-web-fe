@@ -110,12 +110,38 @@ watch(activeLineIndex, (nextIdx, prevIdx) => {
   void nextTick(() => scrollToActiveLine('smooth'))
 })
 
+const scrollToTop = () => {
+  if (scrollContainerRef.value) {
+    scrollContainerRef.value.scrollTop = 0
+  }
+}
+
 watch(
   () => currentSong.value?.id_music,
   () => {
     lineRefs.value = []
+    exactTime.value = 0
+    if (userScrollTimeout) {
+      clearTimeout(userScrollTimeout)
+      userScrollTimeout = null
+    }
     isUserScrolling.value = false
     isEditing.value = false
+    void nextTick(() => scrollToTop())
+  },
+)
+
+watch(
+  () => currentLyrics.value?.music_id,
+  () => {
+    if (!isOpen.value) return
+    void nextTick(() => {
+      if (activeLineIndex.value <= 0) {
+        scrollToTop()
+      } else {
+        scrollToActiveLine('instant')
+      }
+    })
   },
 )
 
@@ -140,7 +166,13 @@ watch(isOpen, (opened) => {
   if (opened) {
     updateBodyScrollLock()
     syncClock()
-    void nextTick(() => scrollToActiveLine('instant'))
+    void nextTick(() => {
+      if (activeLineIndex.value <= 0) {
+        scrollToTop()
+      } else {
+        scrollToActiveLine('instant')
+      }
+    })
   } else {
     isExpanded.value = false
     updateBodyScrollLock()
