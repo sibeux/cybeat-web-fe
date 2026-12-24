@@ -91,7 +91,7 @@
   const playlistError = ref('')
   const playlistContextMenu = ref<{ item: { id: number; title: string }; x: number; y: number } | null>(null)
   const playlistContextMenuRef = ref<HTMLElement | null>(null)
-  const albumContextMenu = ref<{ item: any; x: number; y: number } | null>(null)
+  const albumContextMenu = ref<{ item: any; x: number; y: number; canPin: boolean } | null>(null)
   const albumContextMenuRef = ref<HTMLElement | null>(null)
   const deletePlaylistTarget = ref<{ id: number; title: string } | null>(null)
   const playlistDeleting = ref(false)
@@ -219,14 +219,15 @@
     }
   }
 
-  const openAlbumMenu = (event: MouseEvent, item: any) => {
+  const openAlbumMenu = (event: MouseEvent, item: any, canPin = false) => {
     event.preventDefault()
     const menuWidth = 196
-    const menuHeight = item.type === 'album' ? 96 : 52
+    const menuHeight = canPin && item.type === 'album' ? 96 : 52
     albumContextMenu.value = {
       item,
       x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
       y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
+      canPin,
     }
     playlistContextMenu.value = null
   }
@@ -236,7 +237,7 @@
       openPlaylistMenu(event, item)
       return
     }
-    openAlbumMenu(event, item)
+    openAlbumMenu(event, item, true)
   }
 
   const handlePlaylistMenuOutsideClick = (event: MouseEvent) => {
@@ -784,7 +785,7 @@
       @contextmenu.prevent
     >
       <button
-        v-if="albumContextMenu.item.type === 'category' || albumContextMenu.item.type === 'album'"
+        v-if="albumContextMenu.canPin && (albumContextMenu.item.type === 'category' || albumContextMenu.item.type === 'album')"
         type="button"
         role="menuitem"
         class="dashboard__pin-context-action"
@@ -796,7 +797,7 @@
         {{ albumContextMenu.item.pin_at ? 'Unpin' : 'Pin to top' }}
       </button>
       <div
-        v-if="albumContextMenu.item.type === 'album'"
+        v-if="albumContextMenu.canPin && albumContextMenu.item.type === 'album'"
         class="dashboard__playlist-context-divider"
         role="separator"
       ></div>
