@@ -159,9 +159,28 @@
   flex: 1;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   padding: 3rem 2rem 9.5rem;
   mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 84%, transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 84%, transparent 100%);
+}
+
+.lyrics-overlay__body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.lyrics-overlay__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lyrics-overlay__body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.lyrics-overlay__body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .lyrics-lines {

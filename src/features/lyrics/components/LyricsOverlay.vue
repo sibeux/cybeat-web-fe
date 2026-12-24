@@ -118,11 +118,29 @@ watch(
   },
 )
 
+let previousBodyOverflow: string | null = null
+
+const lockBodyScroll = () => {
+  if (previousBodyOverflow === null) {
+    previousBodyOverflow = document.body.style.overflow
+  }
+  document.body.style.overflow = 'hidden'
+}
+
+const unlockBodyScroll = () => {
+  if (previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow
+    previousBodyOverflow = null
+  }
+}
+
 watch(isOpen, (opened) => {
   if (opened) {
+    lockBodyScroll()
     syncClock()
     void nextTick(() => scrollToActiveLine('instant'))
   } else {
+    unlockBodyScroll()
     stopRaf()
     isEditing.value = false
   }
@@ -254,6 +272,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  unlockBodyScroll()
   stopRaf()
   if (userScrollTimeout) clearTimeout(userScrollTimeout)
   window.removeEventListener('keydown', handleKeydown)
