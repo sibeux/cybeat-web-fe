@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { onMounted, onUnmounted, watch, ref, computed } from 'vue'
+  import { onMounted, onUnmounted, watch, ref, computed, defineAsyncComponent } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import { storeToRefs } from 'pinia'
   import AppLayout from '@/core/app/layouts/AppLayout.vue'
@@ -18,6 +18,7 @@
   import ExploreCategoryPage from './ExploreCategoryPage.vue'
   import AllAlbumsPage from './AllAlbumsPage.vue'
   import ArtistPage from '@/features/artist/pages/ArtistPage.vue'
+  const AlbumPage = defineAsyncComponent(() => import('@/features/album/pages/AlbumPage.vue'))
   import { vSidebarFade } from '../components/sidebarFade'
   import { vSidebarWheel } from '../components/sidebarWheel'
   import SidebarSkeleton from '../components/SidebarSkeleton.vue'
@@ -108,8 +109,25 @@
     })
   }
 
+  const albumNavState = ref<{ overrideBrand: boolean; navBackground?: string; title: string }>({
+    overrideBrand: false,
+    navBackground: undefined,
+    title: '',
+  })
+  const handleAlbumNavState = (state: { overrideBrand: boolean; navBackground?: string; title: string }) => {
+    albumNavState.value = state
+  }
+  watch(
+    () => route.name,
+    (name) => {
+      if (name !== 'album') {
+        albumNavState.value = { overrideBrand: false, navBackground: undefined, title: '' }
+      }
+    },
+  )
+
   useTitle(() => {
-    if (route.name === 'all-albums' || route.name === 'artist' || selectedExploreCategory.value !== null) {
+    if (route.name === 'album' || route.name === 'all-albums' || route.name === 'artist' || selectedExploreCategory.value !== null) {
       return null
     }
     return currentSong.value ? `${currentSong.value.title} • ${currentSong.value.artist}` : APP_NAME
@@ -397,7 +415,36 @@
 </script>
 
 <template>
-  <AppLayout class="dashboard-layout">
+  <AppLayout
+    class="dashboard-layout"
+    :override-brand="albumNavState.overrideBrand"
+    :nav-background="albumNavState.navBackground"
+  >
+    <template #nav-brand>
+      <div v-if="route.name === 'album'" class="dashboard__sticky-brand">
+        <button
+          class="dashboard__sticky-back-btn"
+          type="button"
+          aria-label="Go back"
+          @click="router.back()"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+        <div class="dashboard__sticky-title">
+          {{ albumNavState.title }}
+        </div>
+      </div>
+    </template>
     <template #sidebar>
       <div v-sidebar-wheel class="dashboard__sidebar">
         <div class="dashboard__library-heading"><strong>Your library</strong><span>{{ categories.length + playlists.length + libraryAlbums.length }}</span></div>
@@ -645,8 +692,13 @@
     </template>
 
     <div class="dashboard">
+      <AlbumPage
+        v-if="route.name === 'album'"
+        embedded
+        @nav-state="handleAlbumNavState"
+      />
       <AllAlbumsPage
-        v-if="route.name === 'all-albums'"
+        v-else-if="route.name === 'all-albums'"
         :key="`all-albums:${authStore.isAuthenticated}`"
         embedded
       />
@@ -839,7 +891,7 @@
     <!-- Scroll To Top Button -->
     <Transition name="scroll-top-fade">
       <button
-        v-if="showScrollTop"
+        v-if="showScrollTop && route.name !== 'album'"
         class="dashboard__scroll-top"
         :class="{ 'dashboard__scroll-top--player-active': !!currentSong }"
         type="button"

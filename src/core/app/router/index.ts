@@ -84,7 +84,7 @@ const router = createRouter({
     {
       path: '/:type/:id',
       name: 'album',
-      component: () => import('@/features/album/pages/AlbumPage.vue'),
+      component: DashboardPage,
     },
 
     // ─── Logs Route ───────────────────────────────────────────────────────────

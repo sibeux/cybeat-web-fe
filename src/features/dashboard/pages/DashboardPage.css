@@ -1344,3 +1344,49 @@
 @media (prefers-reduced-motion: reduce) {
   .dashboard__sidebar::after { transition: none; }
 }
+
+
+/* ── Sticky Nav Brand (embedded album view) ───────────────────── */
+.dashboard__sticky-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1;
+}
+
+.dashboard__sticky-back-btn {
+  background: transparent;
+  border: none;
+  color: var(--color-text);
+  cursor: pointer;
+  padding: 0.25rem;
+  margin-left: -0.25rem;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  transition: all 0.2s ease;
+}
+
+.dashboard__sticky-back-btn:hover {
+  background-color: var(--color-surface-raised);
+}
+
+.dashboard__sticky-back-btn svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.dashboard__sticky-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+}

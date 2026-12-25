@@ -21,6 +21,11 @@
   import type { ArtistCatalogItem } from '@/features/artist/types'
   import { parseArtistCredits } from '@/features/artist/utils/parseArtistCredits'
 
+  const props = defineProps<{ embedded?: boolean }>()
+  const emit = defineEmits<{
+    (e: 'nav-state', state: { overrideBrand: boolean; navBackground?: string; title: string }): void
+  }>()
+
   const route = useRoute()
   const router = useRouter()
   const playerStore = usePlayerStore()
@@ -870,6 +875,7 @@
       if (newType !== oldType || newId !== oldId) {
         stateAlbumName.value = history.state?.albumName as string | undefined
         stateArtistName.value = history.state?.artistName as string | undefined
+        isPinned.value = Boolean(history.state?.isPinned)
         editedAlbumName.value = null
         editedAlbumCover.value = null
         isAlbumMenuOpen.value = false
@@ -888,7 +894,9 @@
         }
         lastSearchedQuery = ''
         searchQuery.value = ''
+        songs.value = []
         unfilteredSongs.value = []
+        totalSongs.value = 0
         nextCursor.value = null
         hasMore.value = false
         isLoadingMore.value = false
@@ -1025,11 +1033,20 @@
   })
 
   const albumType = computed(() => {
-    return type.value === 'playlist' ? 'Playlist' : 'Album'
+    if (type.value === 'playlist') return 'Playlist'
+    if (type.value === 'category') return 'Category'
+    return 'Album'
   })
 
   const displayAlbumName = computed(() => {
-    return editedAlbumName.value || (type.value === 'playlist' ? playlistMetadata.value?.title : stateAlbumName.value) || (songs.value.length > 0 ? songs.value[0].album : 'Unknown')
+    if (editedAlbumName.value) return editedAlbumName.value
+    if (type.value === 'playlist') {
+      return playlistMetadata.value?.title || stateAlbumName.value || (isLoading.value ? '' : 'Unknown')
+    }
+    if (type.value === 'category') {
+      return stateAlbumName.value || (isLoading.value ? '' : 'Category')
+    }
+    return stateAlbumName.value || (songs.value.length > 0 ? songs.value[0].album : 'Unknown')
   })
 
   const openAlbumEditor = async () => {
@@ -1245,14 +1262,27 @@
       background: `linear-gradient(rgba(14, 17, 26, 0.86), rgba(14, 17, 26, 0.86)), ${bg}`,
     }
   })
+
+  watch(
+    [() => props.embedded, isStickyVisible, stickyNavBackground, displayAlbumName],
+    ([embedded, overrideBrand, navBg, title]) => {
+      if (!embedded) return
+      emit('nav-state', {
+        overrideBrand,
+        navBackground: overrideBrand ? navBg : undefined,
+        title,
+      })
+    },
+    { immediate: true },
+  )
 </script>
 
 <template>
-  <AppLayout
-    :override-brand="isStickyVisible"
-    :nav-background="isStickyVisible ? stickyNavBackground : undefined"
+  <component
+    :is="embedded ? 'div' : AppLayout"
+    v-bind="embedded ? {} : { overrideBrand: isStickyVisible, navBackground: isStickyVisible ? stickyNavBackground : undefined }"
   >
-    <template #nav-brand>
+    <template v-if="!embedded" #nav-brand>
       <div class="album-page__sticky-brand">
         <button
           class="album-page__back-btn album-page__back-btn--sticky"
@@ -2178,7 +2208,7 @@
         </form>
       </section>
     </div>
-  </AppLayout>
+  </component>
 </template>
 
 <style scoped src="./AlbumPage.css"></style>
