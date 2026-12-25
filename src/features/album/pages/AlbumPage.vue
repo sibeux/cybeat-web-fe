@@ -836,15 +836,12 @@
         error.value = null
       }
 
+      let playlistListPromise: ReturnType<typeof playlistApi.list> | null = null
       if (currentType === 'playlist' && !isRefetch && !append) {
         isLoading.value = true
         nextCursor.value = null
         hasMore.value = false
-        const playlistResponse = await playlistApi.list()
-        if (songsAbortController !== currentController || currentController.signal.aborted) return
-        playlistMetadata.value = (playlistResponse.data.data || []).find((playlist) => playlist.id === currentId) || null
-        if (!playlistMetadata.value) throw new Error('Playlist not found.')
-        stateAlbumName.value = playlistMetadata.value.title
+        playlistListPromise = playlistApi.list()
       }
 
       if (!isRefetch && !append && ['album', 'playlist', 'category'].includes(currentType)) {
@@ -910,7 +907,30 @@
       }
 
       const requestedSearch = options.search || ''
-      const response = await albumApi.getSongsV2(currentType, currentId, options)
+      const songsPromise = albumApi.getSongsV2(currentType, currentId, options)
+      if (playlistListPromise) {
+        const [playlistResponse, songsResponse] = await Promise.all([playlistListPromise, songsPromise])
+        if (songsAbortController !== currentController || currentController.signal.aborted) return
+        playlistMetadata.value = (playlistResponse.data.data || []).find((playlist) => playlist.id === currentId) || null
+        if (!playlistMetadata.value) throw new Error('Playlist not found.')
+        stateAlbumName.value = playlistMetadata.value.title
+
+        const fetchedSongs = songsResponse.data.data || []
+        const meta = songsResponse.data.meta
+        songs.value = fetchedSongs
+        nextCursor.value = meta?.next_cursor ?? null
+        hasMore.value = Boolean(meta?.has_more)
+        if (!requestedSearch && !searchQuery.value.trim()) {
+          unfilteredSongs.value = [...fetchedSongs]
+        }
+        if (typeof meta?.total === 'number') {
+          totalSongs.value = meta.total
+        } else if (!searchQuery.value.trim() || totalSongs.value === 0) {
+          totalSongs.value = fetchedSongs.length
+        }
+        return
+      }
+      const response = await songsPromise
       if (!append && (songsAbortController !== currentController || currentController.signal.aborted)) return
       if (append && (type.value !== currentType || id.value !== currentId)) return
 

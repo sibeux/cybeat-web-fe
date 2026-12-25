@@ -389,6 +389,34 @@ describe('AlbumPage', () => {
     ])
   })
 
+  it('starts playlist metadata and songs requests in parallel', async () => {
+    const playlistDeferred = createDeferred<{ data: { data: Array<{ id: number; title: string; cover: null }> } }>()
+    const songsDeferred = createDeferred<{ data: { data: Song[]; meta: { total: number; has_more: boolean; next_cursor: null } } }>()
+    mockPlaylistList.mockReturnValueOnce(playlistDeferred.promise)
+    mockGetSongsV2.mockReturnValueOnce(songsDeferred.promise)
+    mockRoute.params = { type: 'playlist', id: '1' }
+
+    const wrapper = mountAlbumPage()
+    await wrapper.vm.$nextTick()
+
+    expect(mockPlaylistList).toHaveBeenCalledTimes(1)
+    expect(mockGetSongsV2).toHaveBeenCalledTimes(1)
+
+    playlistDeferred.resolve({
+      data: { data: [{ id: 1, title: 'Playlist One', cover: null }] },
+    })
+    songsDeferred.resolve({
+      data: {
+        data: [makeSong({ id_music: 1, title: 'Track One' })],
+        meta: { total: 1, has_more: false, next_cursor: null },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.album-page__hero-title').text()).toBe('Playlist One')
+    expect(wrapper.findAll('tbody .song-list__tr')).toHaveLength(1)
+  })
+
   it('keeps sort controls visible for regular non-disc albums', async () => {
     mockRoute.params = { type: 'album', id: '15' }
     mockGetSongsV2.mockResolvedValueOnce({

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { onMounted, onUnmounted, watch, ref, computed, defineAsyncComponent } from 'vue'
+  import { onMounted, onUnmounted, watch, ref, computed } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import { storeToRefs } from 'pinia'
   import AppLayout from '@/core/app/layouts/AppLayout.vue'
@@ -18,7 +18,7 @@
   import ExploreCategoryPage from './ExploreCategoryPage.vue'
   import AllAlbumsPage from './AllAlbumsPage.vue'
   import ArtistPage from '@/features/artist/pages/ArtistPage.vue'
-  const AlbumPage = defineAsyncComponent(() => import('@/features/album/pages/AlbumPage.vue'))
+  import AlbumPage from '@/features/album/pages/AlbumPage.vue'
   import { vSidebarFade } from '../components/sidebarFade'
   import { vSidebarWheel } from '../components/sidebarWheel'
   import SidebarSkeleton from '../components/SidebarSkeleton.vue'
