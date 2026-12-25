@@ -9,6 +9,10 @@ import type {
   ArtistSplitResult,
   ArtistEditPreview,
   ArtistEditResult,
+  ArtistCreateCommand,
+  ArtistCreateResult,
+  ArtistMapCommand,
+  ArtistMapResult,
   ArtistPageData,
 } from '../types'
 
@@ -58,5 +62,13 @@ export const artistApi = {
 
   editArtist(command: { artist_id: number; name: string; expected_name: string; preview_token: string }) {
     return apiClient.patch<ApiSuccessResponse<ArtistEditResult>>('/admin/artists/edit/', command)
+  },
+
+  createArtist(command: ArtistCreateCommand) {
+    return apiClient.post<ApiSuccessResponse<ArtistCreateResult>>('/admin/artists/create/', command)
+  },
+
+  mapArtists(command: ArtistMapCommand) {
+    return apiClient.post<ApiSuccessResponse<ArtistMapResult>>('/admin/artists/map/', command)
   },
 }

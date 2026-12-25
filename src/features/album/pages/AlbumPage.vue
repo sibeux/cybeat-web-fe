@@ -8,6 +8,7 @@
   import { pinApi, type PinnableType } from '../api/pin.api'
   import type { Song } from '../types/song.types'
   import ArtistLinks from '@/features/artist/components/ArtistLinks.vue'
+  import MapArtistsModal from '@/features/artist/components/MapArtistsModal.vue'
   import { usePlayerStore } from '../store/player.store'
   import { useAlbumSongsCacheStore } from '../store/album-songs-cache.store'
   import { storeToRefs } from 'pinia'
@@ -18,7 +19,7 @@
   import type { AdminAlbum, AdminCategory, UpdateCatalogCommand } from '@/features/catalog/types/catalog.types'
   import { useDashboardStore } from '@/features/dashboard/store/dashboard.store'
   import { artistApi } from '@/features/artist/api/artist.api'
-  import type { ArtistCatalogItem } from '@/features/artist/types'
+  import type { ArtistCatalogItem, ArtistMapResult } from '@/features/artist/types'
   import { parseArtistCredits } from '@/features/artist/utils/parseArtistCredits'
 
   const props = defineProps<{ embedded?: boolean }>()
@@ -45,6 +46,7 @@
   const isPlaylistPickerBusy = computed(() => addingToPlaylistId.value !== null || removingFromPlaylistId.value !== null)
   const isBulkSelectMode = ref(false)
   const selectedSongIds = ref<number[]>([])
+  const isMapArtistsModalOpen = ref(false)
   const isSongDeleteConfirmOpen = ref(false)
   const pendingSongDeleteIds = ref<number[]>([])
   const isDeletingSongs = ref(false)
@@ -504,6 +506,40 @@
   const toggleBulkSelectMode = () => {
     isBulkSelectMode.value = !isBulkSelectMode.value
     selectedSongIds.value = []
+  }
+
+  const openMapArtistsModal = () => {
+    if (!isAdmin.value || selectedSongIds.value.length === 0) return
+    isMapArtistsModalOpen.value = true
+  }
+
+  const closeMapArtistsModal = () => {
+    isMapArtistsModalOpen.value = false
+  }
+
+  const handleArtistsMapped = (result: ArtistMapResult) => {
+    const mappedIdSet = new Set(result.music_ids)
+    songs.value = songs.value.map((song) => {
+      if (!mappedIdSet.has(song.id_music)) return song
+      const merged = new Map(
+        (song.artists ?? []).map((artist) => [artist.id_artist, artist]),
+      )
+      for (const artist of result.artists) {
+        merged.set(artist.id_artist, artist)
+      }
+      return {
+        ...song,
+        artists: Array.from(merged.values()),
+      }
+    })
+    isMapArtistsModalOpen.value = false
+    isBulkSelectMode.value = false
+    selectedSongIds.value = []
+    if (type.value === 'album' && id.value > 0) {
+      albumSongsCache.invalidate(id.value)
+    }
+    const skippedNote = result.already_linked_count > 0 ? ` (${result.already_linked_count} already linked)` : ''
+    showPlaylistNotice(`Mapped ${result.linked_count} new link${result.linked_count === 1 ? '' : 's'} across ${result.music_count} song${result.music_count === 1 ? '' : 's'}${skippedNote}.`)
   }
 
   const toggleSongSelection = (songId: number) => {
@@ -1529,6 +1565,15 @@
                   Add to playlist
                 </button>
                 <button
+                  v-if="isAdmin"
+                  type="button"
+                  class="album-page__playlist-add-btn"
+                  :disabled="selectedSongIds.length === 0"
+                  @click="openMapArtistsModal"
+                >
+                  Map artist
+                </button>
+                <button
                   v-if="type === 'playlist'"
                   type="button"
                   class="album-page__playlist-delete-btn"
@@ -2213,6 +2258,12 @@
         </form>
       </section>
     </div>
+    <MapArtistsModal
+      :open="isMapArtistsModalOpen"
+      :music-ids="selectedSongIds"
+      @close="closeMapArtistsModal"
+      @mapped="handleArtistsMapped"
+    />
   </component>
 </template>
 

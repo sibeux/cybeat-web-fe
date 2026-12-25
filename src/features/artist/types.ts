@@ -77,3 +77,26 @@ export interface ArtistEditResult {
   artist: ArtistLink
   album_count: number
 }
+
+export interface ArtistCreateCommand {
+  name: string
+}
+
+export interface ArtistCreateResult {
+  artist: ArtistLink
+}
+
+export interface ArtistMapCommand {
+  music_ids: number[]
+  artist_ids: number[]
+}
+
+export interface ArtistMapResult {
+  music_count: number
+  artist_count: number
+  total_pairs: number
+  linked_count: number
+  already_linked_count: number
+  music_ids: number[]
+  artists: ArtistLink[]
+}

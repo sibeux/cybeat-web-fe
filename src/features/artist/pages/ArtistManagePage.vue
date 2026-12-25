@@ -7,6 +7,7 @@
   import { artistApi } from '../api/artist.api'
   import ArtistSplitTool from './ArtistSplitTool.vue'
   import ArtistEditTool from './ArtistEditTool.vue'
+  import ArtistCreateTool from './ArtistCreateTool.vue'
   import { useArtistLookup } from '../composables/useArtistLookup'
   import type { ArtistCatalogItem, ArtistMergePreview } from '../types'
 
@@ -14,11 +15,13 @@
 
   const router = useRouter()
   const route = useRoute()
-  const activeTool = computed<'edit' | 'merge' | 'split'>(() =>
-    route.query.tool === 'merge' || route.query.tool === 'split' ? route.query.tool : 'edit',
+  const activeTool = computed<'create' | 'edit' | 'merge' | 'split'>(() =>
+    route.query.tool === 'create' || route.query.tool === 'merge' || route.query.tool === 'split'
+      ? route.query.tool
+      : 'edit',
   )
 
-  function setTool(tool: 'edit' | 'merge' | 'split'): void {
+  function setTool(tool: 'create' | 'edit' | 'merge' | 'split'): void {
     void router.replace({ name: 'admin-artist-manage', query: tool === 'edit' ? {} : { tool } })
   }
 
@@ -192,12 +195,16 @@
       </header>
 
       <div class="artist-manage__tabs" role="tablist" aria-label="Artist tools">
+        <button id="artist-manage-create-tab" type="button" role="tab" :aria-selected="activeTool === 'create'" aria-controls="artist-manage-create-panel" :class="{ 'artist-manage__tab--active': activeTool === 'create' }" @click="setTool('create')">Create artist</button>
         <button id="artist-manage-edit-tab" type="button" role="tab" :aria-selected="activeTool === 'edit'" aria-controls="artist-manage-edit-panel" :class="{ 'artist-manage__tab--active': activeTool === 'edit' }" @click="setTool('edit')">Edit artist</button>
         <button id="artist-manage-merge-tab" type="button" role="tab" :aria-selected="activeTool === 'merge'" aria-controls="artist-manage-merge-panel" :class="{ 'artist-manage__tab--active': activeTool === 'merge' }" @click="setTool('merge')">Merge artists</button>
         <button id="artist-manage-split-tab" type="button" role="tab" :aria-selected="activeTool === 'split'" aria-controls="artist-manage-split-panel" :class="{ 'artist-manage__tab--active': activeTool === 'split' }" @click="setTool('split')">Split artist</button>
       </div>
 
-      <div v-if="activeTool === 'edit'" id="artist-manage-edit-panel" role="tabpanel" aria-labelledby="artist-manage-edit-tab" class="artist-manage__panel">
+      <div v-if="activeTool === 'create'" id="artist-manage-create-panel" role="tabpanel" aria-labelledby="artist-manage-create-tab" class="artist-manage__panel">
+        <ArtistCreateTool @changed="handleArtistChanged" />
+      </div>
+      <div v-else-if="activeTool === 'edit'" id="artist-manage-edit-panel" role="tabpanel" aria-labelledby="artist-manage-edit-tab" class="artist-manage__panel">
         <ArtistEditTool @changed="handleArtistChanged" />
       </div>
       <div v-else-if="activeTool === 'merge'" id="artist-manage-merge-panel" role="tabpanel" aria-labelledby="artist-manage-merge-tab" class="artist-manage__panel">
