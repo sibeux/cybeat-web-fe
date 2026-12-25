@@ -60,7 +60,7 @@ export interface ExploreCategoryInfo {
 export interface ExploreCategoryData {
   category: ExploreCategoryInfo
   albums: Album[]
-  next_cursor: number | null
+  next_cursor: string | number | null
   has_more: boolean
 }
 

@@ -9,7 +9,7 @@ import { useAuthStore } from '@/features/auth'
 export interface ExplorePageCacheItem {
   albums: Album[]
   categoryInfo: ExploreCategoryInfo | null
-  cursor: number | null
+  cursor: string | number | null
   hasMore: boolean
 }
 

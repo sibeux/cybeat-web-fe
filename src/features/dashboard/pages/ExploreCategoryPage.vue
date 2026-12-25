@@ -39,7 +39,7 @@ const cached = dashboardStore.getExplorePageCache(categoryId.value, initialSearc
 
 const albums = ref<Album[]>(cached ? [...cached.albums] : [])
 const categoryInfo = ref<ExploreCategoryInfo | null>(cached ? cached.categoryInfo : null)
-const cursor = ref<number | null>(cached ? cached.cursor : null)
+const cursor = ref<string | number | null>(cached ? cached.cursor : null)
 const hasMore = ref(cached ? cached.hasMore : true)
 const isLoading = ref(!cached)
 const isLoadingMore = ref(false)

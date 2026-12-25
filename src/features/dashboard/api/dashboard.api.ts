@@ -48,12 +48,13 @@ export const dashboardApi = {
     })
   },
 
-  async getExploreAlbums(categoryId?: number, limit = 10, cursor?: number | null, signal?: AbortSignal, search = '', sort?: { mode: string; direction: 'asc' | 'desc' }) {
+  async getExploreAlbums(categoryId?: number, limit = 10, cursor?: string | number | null, signal?: AbortSignal, search = '', sort?: { mode: string; direction: 'asc' | 'desc' }, scope?: 'all') {
     await acquireExploreSlot(signal)
     try {
       return await apiClient.get<ApiSuccessResponse<ExploreCategoryData>>('/music/album/explore', {
         params: {
-          category_id: categoryId,
+          scope: scope || undefined,
+          category_id: scope === 'all' ? undefined : categoryId,
           sort_by: sort?.mode,
           sort_direction: sort?.direction,
           search: search.trim() || undefined,
@@ -65,6 +66,10 @@ export const dashboardApi = {
     } finally {
       releaseExploreSlot()
     }
+  },
+
+  getAllAlbumsCatalog(limit = 30, cursor?: string | number | null, signal?: AbortSignal, search = '', sort?: { mode: string; direction: 'asc' | 'desc' }) {
+    return this.getExploreAlbums(undefined, limit, cursor, signal, search, sort ?? { mode: 'default', direction: 'desc' }, 'all')
   },
 
   getRecentAlbums(limit = 30, signal?: AbortSignal) {
