@@ -9,6 +9,8 @@
   import type { Song } from '../types/song.types'
   import ArtistLinks from '@/features/artist/components/ArtistLinks.vue'
   import MapArtistsModal from '@/features/artist/components/MapArtistsModal.vue'
+  import EditMusicMetadataModal from '../components/EditMusicMetadataModal.vue'
+  import type { EditableMusicMetadata } from '../api/music-admin.api'
   import { usePlayerStore } from '../store/player.store'
   import { useAlbumSongsCacheStore } from '../store/album-songs-cache.store'
   import { storeToRefs } from 'pinia'
@@ -47,6 +49,8 @@
   const isBulkSelectMode = ref(false)
   const selectedSongIds = ref<number[]>([])
   const isMapArtistsModalOpen = ref(false)
+  const isEditMusicModalOpen = ref(false)
+  const selectedSongForEdit = ref<Song | null>(null)
   const isSongDeleteConfirmOpen = ref(false)
   const pendingSongDeleteIds = ref<number[]>([])
   const isDeletingSongs = ref(false)
@@ -419,6 +423,49 @@
     const song = songOptionsMenu.value?.song
     closeSongOptions()
     if (song) removeSongFromPlaylist(song)
+  }
+
+  const editMusicFromOptions = () => {
+    const song = songOptionsMenu.value?.song
+    closeSongOptions()
+    if (!isAdmin.value || !song) return
+    selectedSongForEdit.value = song
+    isEditMusicModalOpen.value = true
+  }
+
+  const closeEditMusicModal = () => {
+    isEditMusicModalOpen.value = false
+    selectedSongForEdit.value = null
+  }
+
+  const handleMusicMetadataUpdated = (music: EditableMusicMetadata) => {
+    const applyPatch = (song: Song): Song => {
+      if (song.id_music !== music.id_music) return song
+      return {
+        ...song,
+        title: music.title,
+        artist: music.artist,
+        artists: music.artists,
+        cover: music.cover,
+        disc_number: music.disc_number,
+        metadata_id_music: music.metadata_id_music ?? song.metadata_id_music,
+        codec_name: music.codec_name ?? '',
+        music_quality: music.music_quality ?? '',
+        sample_rate: music.sample_rate ?? '',
+        bit_rate: music.bit_rate ?? '',
+        bits_per_raw_sample: music.bits_per_raw_sample ?? '',
+      }
+    }
+    songs.value = songs.value.map(applyPatch)
+    unfilteredSongs.value = unfilteredSongs.value.map(applyPatch)
+    if (currentSong.value && currentSong.value.id_music === music.id_music) {
+      playerStore.currentSong = applyPatch(currentSong.value)
+    }
+    if (type.value === 'album' && id.value > 0) {
+      albumSongsCache.invalidate(id.value)
+    }
+    closeEditMusicModal()
+    showPlaylistNotice('Music metadata updated.')
   }
 
   const handleSongOptionsKeydown = (event: KeyboardEvent) => {
@@ -2093,6 +2140,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /><path d="M17 5h6m-3-3v6" /></svg>
         Add to playlist
       </button>
+      <button v-if="isAdmin" type="button" role="menuitem" @click="editMusicFromOptions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></svg>
+        Edit metadata
+      </button>
       <button v-if="type === 'playlist'" type="button" class="song-options-context-menu__remove" role="menuitem" @click="removeSongFromOptions">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M5 7l1 14h12l1-14M9 7V4h6v3" /></svg>
         Remove from playlist
@@ -2263,6 +2314,12 @@
       :music-ids="selectedSongIds"
       @close="closeMapArtistsModal"
       @mapped="handleArtistsMapped"
+    />
+    <EditMusicMetadataModal
+      :open="isEditMusicModalOpen"
+      :song="selectedSongForEdit"
+      @close="closeEditMusicModal"
+      @updated="handleMusicMetadataUpdated"
     />
   </component>
 </template>
