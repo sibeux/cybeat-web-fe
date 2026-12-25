@@ -198,6 +198,7 @@
   const stateAlbumName = ref<string | undefined>(history.state?.albumName as string | undefined)
   const stateArtistName = ref<string | undefined>(history.state?.artistName as string | undefined)
   const isPinned = ref(Boolean(history.state?.isPinned))
+  const stateHaveDisc = ref(Boolean(history.state?.haveDisc))
 
   const isStickyVisible = ref(false)
   const isScrollTopVisible = ref(false)
@@ -239,15 +240,55 @@
     }
   })
 
+  const getDiscNumber = (song: Song): number => {
+    const parsed = Number(song.disc_number)
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1
+  }
+
+  const isDiscAlbum = computed(() => {
+    if (type.value !== 'album') return false
+    if (editableAlbum.value !== null) {
+      return Boolean(editableAlbum.value.have_disc)
+    }
+    if (stateHaveDisc.value) return true
+    const discs = new Set(
+      unfilteredSongs.value
+        .map((song) => Number(song.disc_number) || 0)
+        .filter((disc) => disc > 0),
+    )
+    return discs.size > 1
+  })
+
+  watch(isDiscAlbum, (isDisc) => {
+    if (!isDisc) return
+    sortMode.value = 'default'
+    sortDirection.value = 'asc'
+    isSortDropdownOpen.value = false
+  }, { immediate: true })
+
+  const tableColumnCount = computed(() => (canAddSongsToPlaylist.value || type.value === 'playlist' ? 4 : 3))
+
   // Lagu yang telah disort:
   // - Untuk category/playlist: langsung dari respon server (server-side)
-  // - Untuk album: dilakukan secara client-side (agar album tetap bisa search & sort tanpa membebani backend)
+  // - Untuk album disc: dikunci ke urutan default (disc ascending, lalu id_music ascending)
+  // - Untuk album biasa: dilakukan secara client-side (agar album tetap bisa search & sort tanpa membebani backend)
   const allSortedSongs = computed<Song[]>(() => {
     if (isServerSearchAndSort.value) {
       return songs.value
     }
 
     const list = [...songs.value]
+    if (isDiscAlbum.value) {
+      list.sort((a, b) => {
+        const discCmp = getDiscNumber(a) - getDiscNumber(b)
+        if (discCmp !== 0) {
+          return discCmp
+        }
+        return a.id_music - b.id_music
+      })
+      return list
+    }
+
     const isAsc = sortDirection.value === 'asc'
 
     if (sortMode.value === 'alphabetical') {
@@ -296,6 +337,58 @@
     }
 
     return list
+  })
+
+  const discGroups = computed<Array<{ disc: number; songs: Song[] }>>(() => {
+    if (!isDiscAlbum.value) return []
+    const grouped = new Map<number, Song[]>()
+    for (const song of sortedSongs.value) {
+      const disc = getDiscNumber(song)
+      const bucket = grouped.get(disc)
+      if (bucket) {
+        bucket.push(song)
+      } else {
+        grouped.set(disc, [song])
+      }
+    }
+    const isAsc = sortDirection.value === 'asc'
+    return Array.from(grouped.entries())
+      .sort(([discA], [discB]) => (isAsc ? discA - discB : discB - discA))
+      .map(([disc, discSongs]) => ({ disc, songs: discSongs }))
+  })
+
+  type SongTableRow =
+    | { kind: 'disc'; key: string; disc: number; count: number }
+    | { kind: 'song'; key: string; song: Song; trackNumber: number }
+
+  const displayRows = computed<SongTableRow[]>(() => {
+    if (!isDiscAlbum.value) {
+      return sortedSongs.value.map((song, index) => ({
+        kind: 'song',
+        key: `song-${song.id_music}`,
+        song,
+        trackNumber: index + 1,
+      }))
+    }
+
+    const rows: SongTableRow[] = []
+    for (const group of discGroups.value) {
+      rows.push({
+        kind: 'disc',
+        key: `disc-${group.disc}`,
+        disc: group.disc,
+        count: group.songs.length,
+      })
+      group.songs.forEach((song, index) => {
+        rows.push({
+          kind: 'song',
+          key: `song-${song.id_music}`,
+          song,
+          trackNumber: index + 1,
+        })
+      })
+    }
+    return rows
   })
   const allVisibleSongsSelected = computed(() =>
     sortedSongs.value.length > 0 && sortedSongs.value.every((song) => selectedSongIds.value.includes(song.id_music)),
@@ -650,10 +743,12 @@
   const removeSongFromPlaylist = (song: Song) => requestSongDeletion([song.id_music])
 
   const toggleSortDropdown = () => {
+    if (isDiscAlbum.value) return
     isSortDropdownOpen.value = !isSortDropdownOpen.value
   }
 
   const selectSortMode = (mode: SortMode) => {
+    if (isDiscAlbum.value) return
     if (sortMode.value === mode) {
       // Toggle direction if same sort mode is clicked
       sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc'
@@ -672,6 +767,7 @@
   }
 
   const selectSortDirection = (direction: SortDirection) => {
+    if (isDiscAlbum.value) return
     if (sortDirection.value !== direction) {
       sortDirection.value = direction
       if (isServerSearchAndSort.value) {
@@ -962,6 +1058,7 @@
         stateAlbumName.value = history.state?.albumName as string | undefined
         stateArtistName.value = history.state?.artistName as string | undefined
         isPinned.value = Boolean(history.state?.isPinned)
+        stateHaveDisc.value = Boolean(history.state?.haveDisc)
         editedAlbumName.value = null
         editedAlbumCover.value = null
         isAlbumMenuOpen.value = false
@@ -1632,7 +1729,7 @@
               </template>
             </div>
 
-            <div ref="sortDropdownRef" class="album-page__sort-wrapper">
+            <div v-if="!isDiscAlbum" ref="sortDropdownRef" class="album-page__sort-wrapper">
             <button
               type="button"
               class="album-page__sort-btn"
@@ -1847,9 +1944,12 @@
             <thead>
               <tr>
                 <th
-                  class="song-list__th song-list__th--index song-list__th--sortable"
-                  :class="{ 'song-list__th--active': sortMode === 'default' }"
-                  title="Sort by default order"
+                  class="song-list__th song-list__th--index"
+                  :class="{
+                    'song-list__th--sortable': !isDiscAlbum,
+                    'song-list__th--active': !isDiscAlbum && sortMode === 'default',
+                  }"
+                  :title="isDiscAlbum ? undefined : 'Sort by default order'"
                   @click="selectSortMode('default')"
                 >
                   <span class="song-list__th-content">
@@ -1864,7 +1964,7 @@
                     />
                     <span v-else>#</span>
                     <svg
-                      v-if="sortMode === 'default' && !(canBulkSelectSongs && isBulkSelectMode)"
+                      v-if="!isDiscAlbum && sortMode === 'default' && !(canBulkSelectSongs && isBulkSelectMode)"
                       class="song-list__th-arrow"
                       :class="{ 'song-list__th-arrow--desc': sortDirection === 'desc' }"
                       viewBox="0 0 24 24"
@@ -1880,15 +1980,18 @@
                   </span>
                 </th>
                 <th
-                  class="song-list__th song-list__th--title song-list__th--sortable"
-                  :class="{ 'song-list__th--active': sortMode === 'alphabetical' }"
-                  title="Sort by title"
+                  class="song-list__th song-list__th--title"
+                  :class="{
+                    'song-list__th--sortable': !isDiscAlbum,
+                    'song-list__th--active': !isDiscAlbum && sortMode === 'alphabetical',
+                  }"
+                  :title="isDiscAlbum ? undefined : 'Sort by title'"
                   @click="selectSortMode('alphabetical')"
                 >
                   <span class="song-list__th-content">
                     <span>Title</span>
                     <svg
-                      v-if="sortMode === 'alphabetical'"
+                      v-if="!isDiscAlbum && sortMode === 'alphabetical'"
                       class="song-list__th-arrow"
                       :class="{ 'song-list__th-arrow--desc': sortDirection === 'desc' }"
                       viewBox="0 0 24 24"
@@ -1904,15 +2007,18 @@
                   </span>
                 </th>
                 <th
-                  class="song-list__th song-list__th--artist song-list__th--sortable"
-                  :class="{ 'song-list__th--active': sortMode === 'artist' }"
-                  title="Sort by artist"
+                  class="song-list__th song-list__th--artist"
+                  :class="{
+                    'song-list__th--sortable': !isDiscAlbum,
+                    'song-list__th--active': !isDiscAlbum && sortMode === 'artist',
+                  }"
+                  :title="isDiscAlbum ? undefined : 'Sort by artist'"
                   @click="selectSortMode('artist')"
                 >
                   <span class="song-list__th-content">
                     <span>Artist</span>
                     <svg
-                      v-if="sortMode === 'artist'"
+                      v-if="!isDiscAlbum && sortMode === 'artist'"
                       class="song-list__th-arrow"
                       :class="{ 'song-list__th-arrow--desc': sortDirection === 'desc' }"
                       viewBox="0 0 24 24"
@@ -1957,130 +2063,150 @@
                 </tr>
               </template>
               <tr v-else-if="sortedSongs.length === 0" class="album-page__no-results-row">
-                <td :colspan="canAddSongsToPlaylist || type === 'playlist' ? 4 : 3" class="album-page__no-results">
+                <td :colspan="tableColumnCount" class="album-page__no-results">
                   No songs found matching "{{ searchQuery }}"
                 </td>
               </tr>
-              <tr
-                v-for="(song, index) in sortedSongs"
-                v-else
-                :key="song.id_music"
-                class="song-list__tr"
-                :class="{
-                  'song-list__tr--active': currentSong?.id_music === song.id_music,
-                  'song-list__tr--playlist': type === 'playlist',
-                }"
-                @contextmenu.prevent.stop="openSongOptions($event, song)"
-              >
-                <td class="song-list__td song-list__td--index">
-                  <input
-                    v-if="canBulkSelectSongs && isBulkSelectMode"
-                    type="checkbox"
-                    class="playlist-track-checkbox"
-                    :aria-label="`Select ${song.title}`"
-                    :checked="selectedSongIds.includes(song.id_music)"
-                    :disabled="isDeletingSongs || isPlaylistPickerBusy"
-                    @click.stop
-                    @change="toggleSongSelection(song.id_music)"
-                  />
-                  <span v-else>{{ index + 1 }}</span>
-                </td>
-                <td class="song-list__td song-list__td--title-cover">
-                  <div
-                    class="song-list__cover-wrapper"
-                    :title="
-                      song.codec_name?.toLowerCase() === 'alac' ? 'ALAC format is unsupported' : ''
-                    "
-                    :style="
-                      song.codec_name?.toLowerCase() === 'alac'
-                        ? 'cursor: not-allowed; opacity: 0.7;'
-                        : ''
-                    "
-                    @click="playSong(song)"
-                  >
-                    <div class="song-list__cover-surface">
-                      <img
-                        v-if="resolveCoverUrl(song.cover)"
-                        v-img-cache="resolveCoverUrl(song.cover)"
-                        :alt="song.title"
-                        class="song-list__cover"
-                        loading="lazy"
-                        @error="handleCoverError"
-                      />
-                      <div v-else class="song-list__cover-placeholder">
-                        <img
-                          v-img-cache="DEFAULT_COVER"
-                          :alt="song.title"
-                          class="song-list__cover"
-                        />
-                      </div>
-                      <div
-                        class="song-list__play-overlay"
-                        :class="{
-                          'song-list__play-overlay--active':
-                            currentSong?.id_music === song.id_music && isPlaying,
-                          'song-list__play-overlay--disabled':
-                            song.codec_name?.toLowerCase() === 'alac',
-                        }"
-                      >
-                        <svg
-                          v-if="currentSong?.id_music === song.id_music && isPlaying"
-                          viewBox="0 0 24 24"
-                          fill="currentColor"
-                        >
-                          <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+              <template v-for="row in displayRows" v-else :key="row.key">
+                <tr
+                  v-if="row.kind === 'disc'"
+                  class="song-list__disc-row"
+                  :data-disc="row.disc"
+                >
+                  <td :colspan="tableColumnCount" class="song-list__disc-cell">
+                    <div class="song-list__disc-header">
+                      <span class="song-list__disc-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                          <circle cx="12" cy="12" r="10" />
+                          <circle cx="12" cy="12" r="3" fill="currentColor" />
                         </svg>
-                        <svg
-                          v-else-if="song.codec_name?.toLowerCase() === 'alac'"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        >
-                          <circle cx="12" cy="12" r="10"></circle>
-                          <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-                        </svg>
-                        <svg v-else viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M8 5v14l11-7z" />
-                        </svg>
-                      </div>
+                      </span>
+                      <span class="song-list__disc-title">Disc {{ row.disc }}</span>
+                      <span class="song-list__disc-count">
+                        {{ row.count }} {{ row.count === 1 ? 'song' : 'songs' }}
+                      </span>
                     </div>
-                    <img
-                      v-if="resolveQualityBadge(song)"
-                      v-img-cache="resolveQualityBadge(song)"
-                      :alt="`${song.codec_name} quality badge`"
-                      class="song-list__quality-badge"
+                  </td>
+                </tr>
+                <tr
+                  v-else
+                  class="song-list__tr"
+                  :class="{
+                    'song-list__tr--active': currentSong?.id_music === row.song.id_music,
+                    'song-list__tr--playlist': type === 'playlist',
+                  }"
+                  @contextmenu.prevent.stop="openSongOptions($event, row.song)"
+                >
+                  <td class="song-list__td song-list__td--index">
+                    <input
+                      v-if="canBulkSelectSongs && isBulkSelectMode"
+                      type="checkbox"
+                      class="playlist-track-checkbox"
+                      :aria-label="`Select ${row.song.title}`"
+                      :checked="selectedSongIds.includes(row.song.id_music)"
+                      :disabled="isDeletingSongs || isPlaylistPickerBusy"
+                      @click.stop
+                      @change="toggleSongSelection(row.song.id_music)"
                     />
-                  </div>
-                  <span
-                    class="song-list__title"
-                    :class="{ 'song-list__title--active': currentSong?.id_music === song.id_music }"
-                    :title="song.title"
-                    >{{ song.title }}</span
-                  >
-                </td>
-                <td class="song-list__td song-list__td--artist" :title="song.artist">
-                  <ArtistLinks :artists="song.artists" :fallback="song.artist" />
-                </td>
-                <td v-if="canAddSongsToPlaylist || type === 'playlist'" class="song-list__td song-list__td--actions">
-                  <button
-                    v-if="!(canBulkSelectSongs && isBulkSelectMode)"
-                    type="button"
-                    class="song-list__action-btn song-list__action-btn--menu"
-                    :aria-label="`Options for ${song.title}`"
-                    :title="`Options for ${song.title}`"
-                    aria-haspopup="menu"
-                    @click.stop="openSongOptions($event, song)"
-                    @contextmenu.prevent.stop="openSongOptions($event, song)"
-                  >
-                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
-                    </svg>
-                  </button>
-                </td>
-              </tr>
+                    <span v-else>{{ row.trackNumber }}</span>
+                  </td>
+                  <td class="song-list__td song-list__td--title-cover">
+                    <div
+                      class="song-list__cover-wrapper"
+                      :title="
+                        row.song.codec_name?.toLowerCase() === 'alac' ? 'ALAC format is unsupported' : ''
+                      "
+                      :style="
+                        row.song.codec_name?.toLowerCase() === 'alac'
+                          ? 'cursor: not-allowed; opacity: 0.7;'
+                          : ''
+                      "
+                      @click="playSong(row.song)"
+                    >
+                      <div class="song-list__cover-surface">
+                        <img
+                          v-if="resolveCoverUrl(row.song.cover)"
+                          v-img-cache="resolveCoverUrl(row.song.cover)"
+                          :alt="row.song.title"
+                          class="song-list__cover"
+                          loading="lazy"
+                          @error="handleCoverError"
+                        />
+                        <div v-else class="song-list__cover-placeholder">
+                          <img
+                            v-img-cache="DEFAULT_COVER"
+                            :alt="row.song.title"
+                            class="song-list__cover"
+                          />
+                        </div>
+                        <div
+                          class="song-list__play-overlay"
+                          :class="{
+                            'song-list__play-overlay--active':
+                              currentSong?.id_music === row.song.id_music && isPlaying,
+                            'song-list__play-overlay--disabled':
+                              row.song.codec_name?.toLowerCase() === 'alac',
+                          }"
+                        >
+                          <svg
+                            v-if="currentSong?.id_music === row.song.id_music && isPlaying"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                          </svg>
+                          <svg
+                            v-else-if="row.song.codec_name?.toLowerCase() === 'alac'"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+                          </svg>
+                          <svg v-else viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M8 5v14l11-7z" />
+                          </svg>
+                        </div>
+                      </div>
+                      <img
+                        v-if="resolveQualityBadge(row.song)"
+                        v-img-cache="resolveQualityBadge(row.song)"
+                        :alt="`${row.song.codec_name} quality badge`"
+                        class="song-list__quality-badge"
+                      />
+                    </div>
+                    <span
+                      class="song-list__title"
+                      :class="{ 'song-list__title--active': currentSong?.id_music === row.song.id_music }"
+                      :title="row.song.title"
+                      >{{ row.song.title }}</span
+                    >
+                  </td>
+                  <td class="song-list__td song-list__td--artist" :title="row.song.artist">
+                    <ArtistLinks :artists="row.song.artists" :fallback="row.song.artist" />
+                  </td>
+                  <td v-if="canAddSongsToPlaylist || type === 'playlist'" class="song-list__td song-list__td--actions">
+                    <button
+                      v-if="!(canBulkSelectSongs && isBulkSelectMode)"
+                      type="button"
+                      class="song-list__action-btn song-list__action-btn--menu"
+                      :aria-label="`Options for ${row.song.title}`"
+                      :title="`Options for ${row.song.title}`"
+                      aria-haspopup="menu"
+                      @click.stop="openSongOptions($event, row.song)"
+                      @contextmenu.prevent.stop="openSongOptions($event, row.song)"
+                    >
+                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+                      </svg>
+                    </button>
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
           <div

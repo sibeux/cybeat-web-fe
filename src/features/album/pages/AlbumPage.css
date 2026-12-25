@@ -463,6 +463,47 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+.song-list__disc-row {
+  background: var(--color-surface-raised);
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.song-list__disc-row:first-child {
+  border-top: 0;
+}
+
+.song-list__disc-cell {
+  padding: 0.65rem 1rem;
+}
+
+.song-list__disc-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.song-list__disc-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-primary, #10b981);
+}
+
+.song-list__disc-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text);
+}
+
+.song-list__disc-count {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
 .song-list__td {
   padding: 1rem;
   font-size: 0.9375rem;

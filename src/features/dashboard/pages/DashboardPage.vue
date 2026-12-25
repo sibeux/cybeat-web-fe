@@ -201,6 +201,7 @@
         albumName: item.title,
         artistName: item.author || '',
         isPinned: Boolean(item.pin_at),
+        haveDisc: Boolean(item.have_disc),
       },
     })
   }
