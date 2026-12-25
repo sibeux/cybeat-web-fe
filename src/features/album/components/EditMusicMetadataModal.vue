@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { musicAdminApi, type EditableMusicMetadata } from '../api/music-admin.api'
 import { useArtistLookup } from '@/features/artist/composables/useArtistLookup'
 import type { ArtistCatalogItem } from '@/features/artist/types'
@@ -96,6 +96,53 @@ function populateFromServer(music: EditableMusicMetadata): void {
   bitsPerRawSample.value = music.bits_per_raw_sample || ''
 }
 
+let previousBodyOverflow: string | null = null
+let previousDocumentOverflow: string | null = null
+let previousBodyPaddingRight: string | null = null
+let isScrollLocked = false
+
+function lockPageScroll(): void {
+  if (isScrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return
+  previousBodyOverflow = document.body.style.overflow
+  previousDocumentOverflow = document.documentElement.style.overflow
+  previousBodyPaddingRight = document.body.style.paddingRight
+  const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth
+  document.body.style.overflow = 'hidden'
+  document.documentElement.style.overflow = 'hidden'
+  if (scrollbarWidth > 0) {
+    const currentPadding = Number.parseFloat(getComputedStyle(document.body).paddingRight) || 0
+    document.body.style.paddingRight = `${currentPadding + scrollbarWidth}px`
+  }
+  isScrollLocked = true
+}
+
+function restorePageScroll(): void {
+  if (!isScrollLocked || typeof document === 'undefined') return
+  document.body.style.overflow = previousBodyOverflow ?? ''
+  document.documentElement.style.overflow = previousDocumentOverflow ?? ''
+  document.body.style.paddingRight = previousBodyPaddingRight ?? ''
+  previousBodyOverflow = null
+  previousDocumentOverflow = null
+  previousBodyPaddingRight = null
+  isScrollLocked = false
+}
+
+watch(
+  () => props.open && Boolean(props.song),
+  (isOpen) => {
+    if (isOpen) {
+      lockPageScroll()
+    } else {
+      restorePageScroll()
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  restorePageScroll()
+})
+
 let loadRequestId = 0
 
 watch(
@@ -186,11 +233,19 @@ async function submit(): Promise<void> {
             <p>ID #{{ song.id_music }} · Changes apply immediately to the catalog.</p>
           </div>
           <button type="button" class="edit-music-modal__close" aria-label="Close" :disabled="isSaving" @click="close">×</button>
+          <div
+            class="edit-music-modal__progress"
+            :class="{ 'edit-music-modal__progress--active': isLoading }"
+            role="status"
+            :aria-label="isLoading ? 'Loading latest metadata' : undefined"
+            :aria-hidden="!isLoading"
+          >
+            <div v-if="isLoading" class="edit-music-modal__progress-bar"></div>
+          </div>
         </header>
 
-        <form class="edit-music-modal__body" @submit.prevent="submit">
+        <form class="edit-music-modal__body" :class="{ 'edit-music-modal__body--loading': isLoading }" @submit.prevent="submit">
           <div v-if="errorMessage" class="edit-music-modal__error" role="alert">{{ errorMessage }}</div>
-          <div v-if="isLoading" class="edit-music-modal__status" role="status">Loading latest metadata…</div>
 
           <label class="edit-music-modal__field">
             <span>Title <i class="edit-music-modal__req">*</i></span>
@@ -290,13 +345,18 @@ async function submit(): Promise<void> {
 <style scoped>
 .edit-music-modal__backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 1rem; background: rgb(0 0 0 / .62); backdrop-filter: blur(4px); }
 .edit-music-modal { width: min(36rem, 100%); max-height: min(90vh, 52rem); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--color-border); border-radius: 1rem; background: var(--color-surface); color: var(--color-text); box-shadow: 0 24px 60px rgb(0 0 0 / .42); }
-.edit-music-modal__header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.1rem 1.25rem .85rem; border-bottom: 1px solid var(--color-border); }
+.edit-music-modal__header { position: relative; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.1rem 1.25rem .85rem; border-bottom: 1px solid var(--color-border); }
+.edit-music-modal__progress { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .2s ease; }
+.edit-music-modal__progress--active { opacity: 1; }
+.edit-music-modal__progress-bar { width: 40%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, transparent, var(--color-primary), transparent); animation: edit-music-modal-indeterminate 1.15s ease-in-out infinite; }
+@keyframes edit-music-modal-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
 .edit-music-modal__eyebrow { display: inline-block; margin-bottom: .2rem; color: var(--color-primary); font-size: .68rem; font-weight: 800; letter-spacing: .12em; }
 .edit-music-modal__header h2 { margin: 0; font-size: 1.1rem; }
 .edit-music-modal__header p { margin: .25rem 0 0; color: var(--color-text-muted); font-size: .8rem; }
 .edit-music-modal__close { width: 2rem; height: 2rem; border: 0; border-radius: .5rem; background: transparent; color: var(--color-text-muted); font-size: 1.35rem; cursor: pointer; }
 .edit-music-modal__close:hover:not(:disabled) { background: var(--color-surface-raised); color: var(--color-text); }
-.edit-music-modal__body { display: flex; flex-direction: column; gap: .8rem; padding: 1rem 1.25rem; overflow-y: auto; }
+.edit-music-modal__body { display: flex; flex-direction: column; gap: .8rem; padding: 1rem 1.25rem; overflow-y: auto; transition: opacity .2s ease; }
+.edit-music-modal__body--loading { opacity: .68; }
 .edit-music-modal__row { display: flex; gap: .75rem; }
 .edit-music-modal__field { display: flex; flex-direction: column; gap: .3rem; font-size: .8rem; font-weight: 600; }
 .edit-music-modal__field--grow { flex: 1; min-width: 0; }

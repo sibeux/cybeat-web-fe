@@ -137,4 +137,31 @@ describe('EditMusicMetadataModal', () => {
     expect(wrapper.find('[role="alert"]').text()).toBe('Title cannot be empty.')
     expect(wrapper.emitted('updated')).toBeUndefined()
   })
+
+  it('locks background scroll while open and restores it on close', async () => {
+    document.body.style.overflow = 'auto'
+    document.documentElement.style.overflow = 'auto'
+
+    const wrapper = mount(EditMusicMetadataModal, {
+      props: { open: false, song: sampleSong },
+      global: { stubs: { Teleport: true } },
+    })
+
+    expect(document.body.style.overflow).toBe('auto')
+
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.documentElement.style.overflow).toBe('hidden')
+
+    await wrapper.setProps({ open: false })
+    expect(document.body.style.overflow).toBe('auto')
+    expect(document.documentElement.style.overflow).toBe('auto')
+
+    await wrapper.setProps({ open: true })
+    expect(document.body.style.overflow).toBe('hidden')
+    wrapper.unmount()
+    expect(document.body.style.overflow).toBe('auto')
+    expect(document.documentElement.style.overflow).toBe('auto')
+  })
 })
