@@ -653,16 +653,19 @@
     let isBackgroundRevalidate = false
 
     try {
+      if (!append) {
+        error.value = null
+      }
+
       if (currentType === 'playlist' && !isRefetch && !append) {
+        isLoading.value = true
+        nextCursor.value = null
+        hasMore.value = false
         const playlistResponse = await playlistApi.list()
         if (songsAbortController !== currentController || currentController.signal.aborted) return
         playlistMetadata.value = (playlistResponse.data.data || []).find((playlist) => playlist.id === currentId) || null
         if (!playlistMetadata.value) throw new Error('Playlist not found.')
         stateAlbumName.value = playlistMetadata.value.title
-      }
-
-      if (!append) {
-        error.value = null
       }
 
       if (!isRefetch && !append && ['album', 'playlist', 'category'].includes(currentType)) {
@@ -900,6 +903,8 @@
         nextCursor.value = null
         hasMore.value = false
         isLoadingMore.value = false
+        isLoading.value = true
+        error.value = null
         sortMode.value = 'default'
         sortDirection.value = 'asc'
         isSortDropdownOpen.value = false

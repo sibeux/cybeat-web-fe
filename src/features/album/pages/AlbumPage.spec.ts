@@ -172,6 +172,8 @@ describe('AlbumPage', () => {
     const titleWhileLoading = wrapper.find('.album-page__hero-title').text()
     expect(titleWhileLoading).not.toBe('Secret Old Album Title')
     expect(wrapper.findAll('tbody .song-list__tr')).toHaveLength(0)
+    expect(wrapper.find('.album-page__state').text()).toContain('Loading songs...')
+    expect(wrapper.text()).not.toContain('No songs found.')
 
     nextPlaylistDeferred.resolve({
       data: {
